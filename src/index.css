@@ -1,0 +1,196 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Playfair Display", Georgia, serif;
+}
+
+:root {
+  --nexo-purple-deep: #300e6e;
+  --nexo-purple-mid: #5b1fa6;
+  --nexo-purple-top: #7b2cbf;
+  --nexo-magenta: #a227b0;
+  --nexo-pink: #ff2e93;
+  --nexo-pink-soft: #ff5ca8;
+  --nexo-glass: rgba(255, 255, 255, 0.12);
+  --nexo-glass-strong: rgba(255, 255, 255, 0.18);
+  --nexo-border: rgba(255, 255, 255, 0.18);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  font-family: var(--font-sans);
+}
+
+/* Signature NEXO Live purple-to-pink vertical gradients matching reference screenshots */
+.nexo-bg-main {
+  background: linear-gradient(
+    180deg,
+    #8c24a8 0%,
+    #6e1da0 24%,
+    #4e1891 58%,
+    #34137a 100%
+  );
+}
+
+.nexo-bg-room {
+  background:
+    radial-gradient(circle at 20% 15%, rgba(255, 46, 147, 0.42), transparent 42%),
+    radial-gradient(circle at 82% 22%, rgba(0, 212, 255, 0.34), transparent 38%),
+    radial-gradient(circle at 50% 60%, rgba(168, 85, 247, 0.3), transparent 50%),
+    linear-gradient(180deg, #1a0b3b 0%, #2a0f5c 45%, #1d1058 75%, #231978 100%);
+}
+
+.nexo-bg-match {
+  background: linear-gradient(
+    180deg,
+    #a8239f 0%,
+    #771fa3 30%,
+    #521a93 65%,
+    #38137c 100%
+  );
+}
+
+.nexo-pink-btn {
+  background: linear-gradient(90deg, #ff2e93 0%, #ff5ca8 100%);
+  box-shadow: 0 8px 22px rgba(255, 46, 147, 0.42);
+}
+
+.nexo-pink-btn:active {
+  transform: scale(0.97);
+}
+
+.nexo-nav-glass {
+  background: linear-gradient(
+    90deg,
+    rgba(113, 39, 179, 0.9) 0%,
+    rgba(155, 39, 176, 0.88) 50%,
+    rgba(123, 31, 162, 0.9) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 32px rgba(23, 6, 56, 0.55);
+}
+
+.nexo-card-glass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.nexo-room-card {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 92, 168, 0.28) 0%,
+    rgba(168, 56, 198, 0.34) 55%,
+    rgba(123, 44, 191, 0.42) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(12px);
+}
+
+.nexo-events-banner {
+  background:
+    radial-gradient(circle at 18% 25%, rgba(255, 196, 118, 0.55), transparent 28%),
+    radial-gradient(circle at 80% 30%, rgba(255, 46, 147, 0.65), transparent 36%),
+    radial-gradient(circle at 50% 80%, rgba(255, 117, 178, 0.45), transparent 45%),
+    linear-gradient(125deg, #5a0b3a 0%, #9b1557 45%, #4d0a44 100%);
+  border: 1px solid rgba(255, 210, 232, 0.32);
+}
+
+/* Hide scrollbars cleanly inside mobile canvas */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle floating gift & speaking animations (compositor only) */
+@keyframes nexoFloatUp {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.8);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-28px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-54px) scale(0.92);
+  }
+}
+
+.animate-nexo-gift {
+  animation: nexoFloatUp 2.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes nexoSpeakRing {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.09);
+    opacity: 1;
+  }
+}
+
+.animate-speak-ring {
+  animation: nexoSpeakRing 1.5s ease-in-out infinite;
+}
+
+@keyframes nexoSheetIn {
+  0% {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-in {
+  animation: nexoSheetIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes nexoFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: nexoFadeIn 0.18s ease-out forwards;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-nexo-gift,
+  .animate-speak-ring,
+  .animate-sheet-in,
+  .animate-fade-in {
+    animation: none;
+  }
+}
