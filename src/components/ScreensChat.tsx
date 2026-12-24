@@ -11,7 +11,6 @@ import {
   Video,
   Sparkles,
 } from "lucide-react";
-import { ACTIVE_AVATARS } from "../data/seedData";
 import type { AppScreen, ConversationThread } from "../types/app";
 import { HostPortrait } from "./AvatarArt";
 
@@ -75,25 +74,6 @@ export function MessagesListScreen({
           />
         </div>
 
-        {/* Horizontal row of active avatars */}
-        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-3 mb-2">
-          {ACTIVE_AVATARS.map((person) => (
-            <button
-              key={person.name}
-              onClick={() => onSelectThread(threads[1]?.id || threads[0].id)}
-              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <div className="relative">
-                <div className="w-[54px] h-[54px] rounded-full overflow-hidden border-2 border-[#FF5CA8]">
-                  <HostPortrait portrait={person.portrait} alt={person.name} variant="circle" />
-                </div>
-                <span className="absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#5D1A98]" />
-              </div>
-              <span className="text-[11px] font-medium text-white/90">{person.name}</span>
-            </button>
-          ))}
-        </div>
-
         {/* Message header */}
         <div className="flex items-center justify-between mb-2.5">
           <h2 className="text-[16px] font-bold text-white">Message</h2>
@@ -154,6 +134,14 @@ export function MessagesListScreen({
               </div>
             </button>
           ))}
+          {filtered.length === 0 && (
+            <div className="nexo-card-glass rounded-3xl px-5 py-12 text-center mt-2">
+              <div className="text-[14px] font-extrabold text-white">No messages yet</div>
+              <p className="text-[11px] text-white/65 mt-1">
+                Conversations with real users will appear here.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -161,7 +149,7 @@ export function MessagesListScreen({
 }
 
 interface ChatScreenProps {
-  thread: ConversationThread;
+  thread?: ConversationThread;
   onBack: () => void;
   onSendMessage: (threadId: string, text: string) => void;
   onStartVideoCall: () => void;
@@ -176,6 +164,20 @@ export function ChatScreen({
   onOpenGift,
 }: ChatScreenProps) {
   const [draft, setDraft] = useState("");
+
+  if (!thread) {
+    return (
+      <div className="nexo-bg-main h-full flex flex-col items-center justify-center text-white px-6 text-center">
+        <div className="text-[15px] font-bold mb-2">No conversation selected</div>
+        <button
+          onClick={onBack}
+          className="nexo-pink-btn px-5 h-10 rounded-full text-xs font-bold cursor-pointer"
+        >
+          Back to Messages
+        </button>
+      </div>
+    );
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

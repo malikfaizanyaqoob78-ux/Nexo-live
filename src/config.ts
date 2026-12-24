@@ -1,41 +1,34 @@
 /**
  * ============================================================================
- * NEXO LIVE — CENTRAL CONFIGURATION
- * Paste your own keys in the 3 clearly marked sections below.
- * While placeholder values remain, the app runs seamlessly in interactive
- * preview mode with instant local state and localStorage persistence.
+ * NEXO LIVE — CENTRAL CLIENT CONFIGURATION
+ * Firebase is CONNECTED to your project: nexo-live-22916.
+ * LiveKit URL is CONNECTED (public WebSocket URL only).
+ *
+ * SECURITY: NEVER put LIVEKIT_API_KEY or LIVEKIT_API_SECRET in this file!
+ * Paste them ONLY on the server in `.env` or your hosting Secrets panel.
+ * See `/server.ts` and `/.env.example`.
  * ============================================================================
  */
 
-// ╔══════════════════════════════════════════════════════════════════════════╗
-// ║  1. >>> PASTE YOUR AGORA APP ID HERE <<<                                 ║
-// ║  Get it from: https://console.agora.io -> Project Management -> App ID   ║
-// ╚══════════════════════════════════════════════════════════════════════════╝
-export const AGORA_APP_ID: string = "YOUR_AGORA_APP_ID"; // <-- PASTE AGORA APP ID HERE
-
-// ╔══════════════════════════════════════════════════════════════════════════╗
-// ║  2. >>> PASTE YOUR RAILWAY BACKEND URL HERE <<<                          ║
-// ║  Deploy `/railway-backend` to https://railway.app and paste the public   ║
-// ║  domain below (no trailing slash).                                       ║
-// ║  Example: "https://nexo-agora-production.up.railway.app"                 ║
-// ╚══════════════════════════════════════════════════════════════════════════╝
-export const RAILWAY_SERVER_URL: string = "https://YOUR_RAILWAY_APP.up.railway.app"; // <-- PASTE RAILWAY URL HERE
-
-// ╔══════════════════════════════════════════════════════════════════════════╗
-// ║  3. >>> PASTE YOUR FIREBASE CONFIG HERE <<<                              ║
-// ║  Get it from: Firebase Console -> Project Settings -> Your Apps (Web)    ║
-// ║  Enable: Authentication, Firestore Database, and Storage                 ║
-// ╚══════════════════════════════════════════════════════════════════════════╝
+// [1] CONNECTED: Your real Firebase project (nexo-live-22916)
 export const firebaseConfig = {
-  apiKey: "YOUR_FIREBASE_API_KEY",                         // <-- PASTE apiKey HERE
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",           // <-- PASTE authDomain HERE
-  projectId: "YOUR_PROJECT_ID",                            // <-- PASTE projectId HERE
-  storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",    // <-- PASTE storageBucket HERE
-  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",           // <-- PASTE messagingSenderId HERE
-  appId: "YOUR_FIREBASE_APP_ID",                           // <-- PASTE appId HERE
+  apiKey: "AIzaSyBjhw_vjPMdOxctWpxEmsInoCfzpZ2-OSY",
+  authDomain: "nexo-live-22916.firebaseapp.com",
+  projectId: "nexo-live-22916",
+  storageBucket: "nexo-live-22916.firebasestorage.app",
+  messagingSenderId: "723880267639",
+  appId: "1:723880267639:web:a9e0c6cfd5b58a22a65b72",
+  measurementId: "G-3LN4TJ2J3K",
 };
+export const FIRESTORE_DATABASE_ID: string = "(default)";
 
-// All 10 Firestore collections used with real-time onSnapshot listeners
+// [2] CONNECTED: LiveKit public WebSocket URL (server API key & secret stay on server only)
+export const LIVEKIT_URL: string = "wss://nexo-live-02w274ms.livekit.cloud";
+
+// Bootstrapped admin email (also verified in firestore.rules)
+export const BOOTSTRAP_ADMIN_EMAIL = "malikfaizanyaqoob78@gmail.com";
+
+// All 10 Firestore collections (real-time onSnapshot listeners)
 export const FIRESTORE_COLLECTIONS = {
   users: "users",
   hosts: "hosts",
@@ -49,20 +42,8 @@ export const FIRESTORE_COLLECTIONS = {
   rooms: "rooms",
 } as const;
 
-export function isAgoraConfigured(): boolean {
-  return Boolean(
-    AGORA_APP_ID &&
-      AGORA_APP_ID !== "YOUR_AGORA_APP_ID" &&
-      AGORA_APP_ID.trim().length > 8
-  );
-}
-
-export function isRailwayConfigured(): boolean {
-  return Boolean(
-    RAILWAY_SERVER_URL &&
-      !RAILWAY_SERVER_URL.includes("YOUR_RAILWAY_APP") &&
-      RAILWAY_SERVER_URL.startsWith("http")
-  );
+export function isLiveKitConfigured(): boolean {
+  return Boolean(LIVEKIT_URL && LIVEKIT_URL.startsWith("wss://"));
 }
 
 export function isFirebaseConfigured(): boolean {

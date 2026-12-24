@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated NEXO Live user profile and wallet balances (PII restricted to owner and admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "nexoId": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "gender": { "type": "string", "enum": ["He/Him", "She/Her", "They/Them"] },
+        "age": { "type": "number" },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "level": { "type": "number" },
+        "vipTier": { "type": "number" },
+        "coins": { "type": "number" },
+        "beans": { "type": "number" },
+        "followers": { "type": "number" },
+        "following": { "type": "number" },
+        "visitors": { "type": "number" },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "completedSignup": { "type": "boolean" },
+        "agencyId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "name", "email", "coins", "beans"]
+    },
+    "Host": {
+      "title": "Host",
+      "description": "Live streaming host or room card shown on Home, Explore, and Party screens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "level": { "type": "number" },
+        "viewers": { "type": "number" },
+        "roomType": { "type": "string", "enum": ["Video Room", "Audio Room"] },
+        "roomTitle": { "type": "string", "maxLength": 100 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "channelName": { "type": "string", "maxLength": 64 },
+        "isOnline": { "type": "boolean" }
+      },
+      "required": ["name", "roomTitle", "roomType", "channelName"]
+    },
+    "Agency": {
+      "title": "Agency",
+      "description": "Creator agency directory for joining or launching live host agencies.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "country": { "type": "string", "maxLength": 64 },
+        "hostCount": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "joinCode": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["name", "ownerName", "country"]
+    },
+    "CoinSeller": {
+      "title": "CoinSeller",
+      "description": "Verified regional coin seller listings.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 80 },
+        "ratePer1000": { "type": "string", "maxLength": 32 },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["name", "region", "ratePer1000"]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "Virtual gift catalog item.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 64 },
+        "price": { "type": "number" },
+        "beansValue": { "type": "number" },
+        "category": { "type": "string", "enum": ["Popular", "Luxury", "Romantic", "Party"] },
+        "emoji": { "type": "string", "maxLength": 16 },
+        "imageUrl": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["name", "price", "category"]
+    },
+    "CoinPackage": {
+      "title": "CoinPackage",
+      "description": "Coins store recharge package.",
+      "type": "object",
+      "properties": {
+        "coins": { "type": "number" },
+        "bonus": { "type": "number" },
+        "priceUsd": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["coins", "bonus", "priceUsd"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "User coin recharge, gift send, or withdrawal request record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["recharge", "gift_sent", "gift_received", "withdraw"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "amountLabel": { "type": "string", "maxLength": 48 },
+        "date": { "type": "string", "maxLength": 48 },
+        "status": { "type": "string", "enum": ["Completed", "Pending", "Rejected"] }
+      },
+      "required": ["userId", "type", "title", "amountLabel", "status"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Home and Rooms promotional event banner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["title", "active"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Moderation report submitted by a user.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 80 },
+        "targetName": { "type": "string", "maxLength": 100 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["Open", "Resolved", "Dismissed"] }
+      },
+      "required": ["targetName", "reason", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "Private user profile and balances" },
+    "/hosts/{hostId}": { "schema": { "$ref": "#/entities/Host" }, "description": "Public live hosts directory" },
+    "/rooms/{roomId}": { "schema": { "$ref": "#/entities/Host" }, "description": "Active party and voice rooms" },
+    "/agencies/{agencyId}": { "schema": { "$ref": "#/entities/Agency" }, "description": "Creator agencies" },
+    "/coin_sellers/{sellerId}": { "schema": { "$ref": "#/entities/CoinSeller" }, "description": "Verified coin sellers" },
+    "/gifts/{giftId}": { "schema": { "$ref": "#/entities/Gift" }, "description": "Virtual gifts catalog" },
+    "/coin_packages/{packageId}": { "schema": { "$ref": "#/entities/CoinPackage" }, "description": "Recharge coin packages" },
+    "/transactions/{txId}": { "schema": { "$ref": "#/entities/Transaction" }, "description": "User transactions and withdrawals" },
+    "/banners/{bannerId}": { "schema": { "$ref": "#/entities/Banner" }, "description": "Popular Events promotional banners" },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Safety and moderation reports" }
+  }
+}

@@ -18,7 +18,11 @@ import {
   Star,
   Copy,
   MessageSquare,
+  ShoppingBag,
+  Backpack,
+  AlertTriangle,
 } from "lucide-react";
+import { getFrameClass } from "./LiveEffects";
 import { TOP_GIFTERS, VIP_TIERS } from "../data/seedData";
 import { uploadUserAvatar } from "../services/firebaseService";
 import type {
@@ -45,6 +49,7 @@ interface ScreensProfileProps {
     | "withdraw";
   user: UserProfile;
   gifts: GiftItem[];
+  giftsError?: string | null;
   coinPackages: CoinPackage[];
   agencies: AgencyItem[];
   coinSellers: CoinSellerItem[];
@@ -56,7 +61,6 @@ interface ScreensProfileProps {
   onWithdraw: (beans: number, method: string, account: string) => void;
   onJoinAgency: (agency: AgencyItem) => void;
   onCreateAgency: (name: string, country: string) => void;
-  onOpenSetup: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -79,6 +83,7 @@ export function ScreensProfile({
   screen,
   user,
   gifts,
+  giftsError,
   coinPackages,
   agencies,
   coinSellers,
@@ -90,11 +95,10 @@ export function ScreensProfile({
   onWithdraw,
   onJoinAgency,
   onCreateAgency,
-  onOpenSetup,
   onToast,
 }: ScreensProfileProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [giftFilter, setGiftFilter] = useState<"All" | GiftItem["category"]>("All");
+  const [giftFilter, setGiftFilter] = useState<string>("All");
   const [rankPeriod, setRankPeriod] = useState<"Daily" | "Weekly" | "Monthly">("Daily");
   const [agencyTab, setAgencyTab] = useState<"join" | "create">("join");
   const [agencyName, setAgencyName] = useState("");
@@ -129,6 +133,8 @@ export function ScreensProfile({
       { id: "gifts", label: "Gifts", sub: `${gifts.length} virtual gifts`, icon: <Gift className="w-4 h-4" />, accent: "from-fuchsia-500 to-pink-500" },
       { id: "agency", label: "Agency", sub: "Join or create", icon: <Building2 className="w-4 h-4" />, accent: "from-indigo-500 to-purple-500" },
       { id: "coin-seller", label: "Coin Seller", sub: "Verified agents", icon: <Store className="w-4 h-4" />, accent: "from-emerald-500 to-teal-500" },
+      { id: "store", label: "Store", sub: "Entries & frames", icon: <ShoppingBag className="w-4 h-4" />, accent: "from-pink-500 to-fuchsia-600" },
+      { id: "backpack", label: "Backpack", sub: `${(user.ownedItemIds || []).length} owned items`, icon: <Backpack className="w-4 h-4" />, accent: "from-purple-500 to-indigo-500" },
       { id: "top-gifter", label: "Top Gifter", sub: "Global rankings", icon: <Trophy className="w-4 h-4" />, accent: "from-amber-400 to-pink-500" },
       { id: "withdraw", label: "Withdraw", sub: `$${(user.beans / 200).toFixed(2)} available`, icon: <ArrowDownToLine className="w-4 h-4" />, accent: "from-sky-500 to-indigo-500" },
     ];
@@ -155,8 +161,8 @@ export function ScreensProfile({
               <UserCog className="w-4 h-4" />
             </button>
             <button
-              onClick={onOpenSetup}
-              aria-label="Backend setup guide"
+              onClick={() => onNavigate("settings")}
+              aria-label="Settings"
               className="w-9 h-9 rounded-full bg-white/14 flex items-center justify-center cursor-pointer"
             >
               <Settings className="w-4 h-4" />
@@ -171,10 +177,10 @@ export function ScreensProfile({
             className="relative w-[76px] h-[76px] rounded-full shrink-0 group cursor-pointer"
             aria-label="Upload avatar"
           >
-            <div className="w-full h-full rounded-full overflow-hidden border-[3px] border-[#FF5CA8] shadow-lg shadow-pink-900/50">
+            <div className={`w-full h-full rounded-full overflow-hidden border-[3px] border-[#FF5CA8] shadow-lg shadow-pink-900/50 ${getFrameClass(user.equippedFrameId)}`}>
               <HostPortrait
                 portrait={user.portrait}
-                avatarUrl={user.avatarUrl}
+                avatarUrl={user.photo || user.avatarUrl}
                 alt={user.name}
                 variant="circle"
               />
@@ -209,7 +215,9 @@ export function ScreensProfile({
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-white/70 mt-1 line-clamp-1">{user.bio}</p>
+            <p className="text-[11px] text-pink-200/85 mt-1 truncate">
+              {user.email || user.bio}
+            </p>
           </div>
         </div>
 
@@ -281,34 +289,24 @@ export function ScreensProfile({
           ))}
         </div>
 
-        {/* Agora / Railway / Firebase Setup + Admin Panel Web Link */}
-        <div className="px-4 space-y-2.5">
+        {/* Settings Row (NO Admin Panel or Setup Guide rows anywhere in app) */}
+        <div className="px-4">
           <button
-            onClick={() => onNavigate("admin")}
-            className="w-full rounded-2xl p-3.5 bg-gradient-to-r from-[#FF2E93]/35 to-[#7B2CBF]/45 border border-pink-300/30 flex items-center justify-between text-left hover:opacity-95 cursor-pointer"
+            onClick={() => onNavigate("settings")}
+            className="w-full nexo-card-glass rounded-2xl p-3.5 flex items-center justify-between text-left hover:bg-white/16 cursor-pointer"
           >
-            <div>
-              <div className="text-[12px] font-bold text-white">Admin Panel (Web Link)</div>
-              <div className="text-[10px] text-pink-100/80">
-                Manage rooms, gifts, coin packs, banners &amp; withdraws
+            <div className="flex items-center gap-3">
+              <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FF2E93] to-[#7B2CBF] flex items-center justify-center text-white shrink-0">
+                <Settings className="w-4 h-4" />
+              </span>
+              <div>
+                <div className="text-[13px] font-bold text-white">Settings</div>
+                <div className="text-[10px] text-white/65">
+                  Account, language, privacy, help &amp; logout
+                </div>
               </div>
             </div>
-            <ChevronRight className="w-4 h-4 text-pink-200" />
-          </button>
-
-          <button
-            onClick={onOpenSetup}
-            className="w-full rounded-2xl p-3.5 bg-black/25 border border-white/15 flex items-center justify-between text-left hover:bg-black/35 cursor-pointer"
-          >
-            <div>
-              <div className="text-[12px] font-bold text-white">
-                Agora, Railway &amp; Firebase Setup
-              </div>
-              <div className="text-[10px] text-white/65">
-                Exact paste locations &amp; step-by-step guide
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-pink-300" />
+            <ChevronRight className="w-4 h-4 text-white/60" />
           </button>
         </div>
       </div>
@@ -356,6 +354,11 @@ export function ScreensProfile({
           <div>
             <h2 className="text-sm font-bold mb-2.5">Recent Transactions</h2>
             <div className="space-y-2">
+              {transactions.length === 0 && (
+                <div className="nexo-card-glass rounded-2xl p-6 text-center text-xs text-white/65">
+                  No transactions yet.
+                </div>
+              )}
               {transactions.map((tx) => (
                 <div
                   key={tx.id}
@@ -487,38 +490,92 @@ export function ScreensProfile({
   }
 
   if (screen === "gifts") {
+    const activeGifts = gifts.filter((g) => g.active === true);
+    const categories = [
+      "All",
+      ...Array.from(
+        new Set(activeGifts.map((g) => g.category).filter((c) => Boolean(c && c.trim())))
+      ),
+    ];
+    const currentCat = categories.includes(giftFilter) ? giftFilter : "All";
     const shown =
-      giftFilter === "All" ? gifts : gifts.filter((g) => g.category === giftFilter);
+      currentCat === "All"
+        ? activeGifts
+        : activeGifts.filter((g) => g.category === currentCat);
     return (
       <div className="nexo-bg-main h-full flex flex-col text-white overflow-hidden">
         <SubHeader title="Gifts Catalog" onBack={() => onNavigate("profile")} />
-        <div className="px-4 pt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-          {(["All", "Popular", "Romantic", "Party", "Luxury"] as const).map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setGiftFilter(cat)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
-                giftFilter === cat ? "nexo-pink-btn text-white" : "bg-white/12 text-white/75"
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-        <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-24 grid grid-cols-3 gap-2.5 content-start">
-          {shown.map((gift) => (
-            <div
-              key={gift.id}
-              className="nexo-card-glass rounded-2xl p-3 flex flex-col items-center text-center"
-            >
-              <span className="text-3xl mb-1.5">{gift.emoji}</span>
-              <span className="text-[11px] font-bold text-white truncate w-full">{gift.name}</span>
-              <span className="text-[10px] text-amber-300 font-bold tabular-nums mt-0.5">
-                {gift.price} coins
-              </span>
-              <span className="text-[9px] text-white/55 mt-0.5">{gift.category}</span>
+        {categories.length > 1 && (
+          <div className="px-4 pt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setGiftFilter(cat)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                  currentCat === cat ? "nexo-pink-btn text-white" : "bg-white/12 text-white/75"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-24 space-y-3">
+          {giftsError && (
+            <div className="rounded-2xl bg-rose-500/20 border border-rose-300/45 p-3 flex items-start gap-2 text-xs text-rose-100 break-words">
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-bold text-white">Firestore Error (gifts)</div>
+                <div className="mt-0.5 text-[11px] leading-snug">{giftsError}</div>
+              </div>
             </div>
-          ))}
+          )}
+          {shown.length === 0 ? (
+            <div className="nexo-card-glass rounded-3xl p-10 text-center mt-2">
+              <Gift className="w-9 h-9 text-pink-300 mx-auto mb-2" />
+              <div className="text-[14px] font-extrabold text-white">No active gifts available</div>
+              <p className="text-[11px] text-white/65 mt-1">
+                Active gifts in Firestore <code>nexo-live-22916</code> / <code>gifts</code> appear here live.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5 content-start">
+              {shown.map((gift) => (
+                <div
+                  key={gift.id}
+                  className="nexo-card-glass rounded-2xl p-3 flex flex-col items-center text-center"
+                >
+                  {gift.imageUrl ? (
+                    <img
+                      src={gift.imageUrl}
+                      alt={gift.name}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-xl object-cover mb-1.5 border border-white/15"
+                    />
+                  ) : (
+                    <div
+                      title={gift.artworkKey || gift.name}
+                      className="w-12 h-12 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-2xl mb-1.5"
+                    >
+                      {gift.emoji}
+                    </div>
+                  )}
+                  <span className="text-[11px] font-bold text-white truncate w-full">{gift.name}</span>
+                  <span className="text-[10px] text-amber-300 font-bold tabular-nums mt-0.5">
+                    {gift.coinPrice.toLocaleString()} coins
+                  </span>
+                  <span className="text-[9px] text-white/60 mt-0.5 truncate w-full">
+                    {gift.videoUrl ? "Video Gift" : gift.category}
+                  </span>
+                  {gift.artworkKey && (
+                    <span className="text-[8px] text-pink-200/75 font-mono truncate w-full mt-0.5">
+                      {gift.artworkKey}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -549,6 +606,15 @@ export function ScreensProfile({
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-24 space-y-2.5">
           {agencyTab === "join" ? (
+            agencies.length === 0 ? (
+              <div className="nexo-card-glass rounded-2xl p-8 text-center">
+                <Building2 className="w-8 h-8 text-pink-300 mx-auto mb-2" />
+                <div className="text-[13px] font-bold">No agencies yet</div>
+                <p className="text-[11px] text-white/65 mt-1">
+                  Switch to Create Agency to launch the first one.
+                </p>
+              </div>
+            ) : (
             agencies.map((ag) => (
               <div key={ag.id} className="nexo-card-glass rounded-2xl p-3 flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl overflow-hidden border border-white/25 shrink-0">
@@ -573,7 +639,7 @@ export function ScreensProfile({
                   {user.agencyId === ag.id ? "Joined" : "Join"}
                 </button>
               </div>
-            ))
+            )))
           ) : (
             <form
               onSubmit={(e) => {
@@ -622,6 +688,15 @@ export function ScreensProfile({
       <div className="nexo-bg-main h-full flex flex-col text-white overflow-hidden">
         <SubHeader title="Verified Coin Sellers" onBack={() => onNavigate("profile")} />
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-24 space-y-2.5">
+          {coinSellers.length === 0 && (
+            <div className="nexo-card-glass rounded-2xl p-8 text-center">
+              <Store className="w-8 h-8 text-emerald-300 mx-auto mb-2" />
+              <div className="text-[13px] font-bold">No verified coin sellers yet</div>
+              <p className="text-[11px] text-white/65 mt-1">
+                Use Coins Store to recharge anytime.
+              </p>
+            </div>
+          )}
           {coinSellers.map((seller) => (
             <div key={seller.id} className="nexo-card-glass rounded-2xl p-3.5">
               <div className="flex items-center gap-3">
@@ -683,57 +758,69 @@ export function ScreensProfile({
         </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 pb-24">
-          {/* Podium Top 3 */}
-          <div className="grid grid-cols-3 gap-2 items-end mb-5 pt-3">
-            {[TOP_GIFTERS[1], TOP_GIFTERS[0], TOP_GIFTERS[2]].map((g, i) => {
-              const isFirst = i === 1;
-              return (
-                <div key={g.name} className="flex flex-col items-center text-center">
-                  <div className="relative">
-                    {isFirst && (
-                      <Crown className="w-6 h-6 text-amber-300 mx-auto -mb-1 drop-shadow-md" />
-                    )}
-                    <div
-                      className={`rounded-full overflow-hidden border-[3px] ${
-                        isFirst
-                          ? "w-[74px] h-[74px] border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]"
-                          : "w-[58px] h-[58px] border-pink-300"
-                      }`}
-                    >
+          {TOP_GIFTERS.length === 0 ? (
+            <div className="nexo-card-glass rounded-3xl p-10 text-center mt-4">
+              <Trophy className="w-10 h-10 text-amber-300 mx-auto mb-2" />
+              <div className="text-[15px] font-extrabold text-white">No gifters yet</div>
+              <p className="text-[11px] text-white/65 mt-1">
+                Send a gift in a live stream or voice room to appear on the leaderboard.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Podium Top 3 */}
+              <div className="grid grid-cols-3 gap-2 items-end mb-5 pt-3">
+                {[TOP_GIFTERS[1], TOP_GIFTERS[0], TOP_GIFTERS[2]].filter(Boolean).map((g, i) => {
+                  const isFirst = i === 1;
+                  return (
+                    <div key={g.name} className="flex flex-col items-center text-center">
+                      <div className="relative">
+                        {isFirst && (
+                          <Crown className="w-6 h-6 text-amber-300 mx-auto -mb-1 drop-shadow-md" />
+                        )}
+                        <div
+                          className={`rounded-full overflow-hidden border-[3px] ${
+                            isFirst
+                              ? "w-[74px] h-[74px] border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]"
+                              : "w-[58px] h-[58px] border-pink-300"
+                          }`}
+                        >
+                          <HostPortrait portrait={g.portrait} alt={g.name} variant="circle" />
+                        </div>
+                      </div>
+                      <div className="text-[11px] font-bold mt-1.5 truncate max-w-full">{g.name}</div>
+                      <div className="text-[10px] text-amber-300 font-bold tabular-nums">
+                        {(g.totalCoins * multiplier).toLocaleString()}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                {TOP_GIFTERS.map((g) => (
+                  <div key={g.rank} className="nexo-card-glass rounded-2xl p-3 flex items-center gap-3">
+                    <span className="w-6 text-center text-sm font-extrabold text-amber-300 tabular-nums">
+                      {g.rank}
+                    </span>
+                    <div className="w-10 h-10 rounded-full overflow-hidden border border-white/25 shrink-0">
                       <HostPortrait portrait={g.portrait} alt={g.name} variant="circle" />
                     </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-bold truncate flex items-center gap-1.5">
+                        {g.name}
+                        <CountryFlag code={g.countryCode} className="w-3.5 h-2.5 rounded-[2px]" />
+                      </div>
+                      <div className="text-[10px] text-white/65">LV {g.level} · VIP {g.vipTier}</div>
+                    </div>
+                    <span className="text-xs font-extrabold text-pink-200 tabular-nums">
+                      {(g.totalCoins * multiplier).toLocaleString()}
+                    </span>
                   </div>
-                  <div className="text-[11px] font-bold mt-1.5 truncate max-w-full">{g.name}</div>
-                  <div className="text-[10px] text-amber-300 font-bold tabular-nums">
-                    {(g.totalCoins * multiplier).toLocaleString()}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="space-y-2">
-            {TOP_GIFTERS.map((g) => (
-              <div key={g.rank} className="nexo-card-glass rounded-2xl p-3 flex items-center gap-3">
-                <span className="w-6 text-center text-sm font-extrabold text-amber-300 tabular-nums">
-                  {g.rank}
-                </span>
-                <div className="w-10 h-10 rounded-full overflow-hidden border border-white/25 shrink-0">
-                  <HostPortrait portrait={g.portrait} alt={g.name} variant="circle" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-bold truncate flex items-center gap-1.5">
-                    {g.name}
-                    <CountryFlag code={g.countryCode} className="w-3.5 h-2.5 rounded-[2px]" />
-                  </div>
-                  <div className="text-[10px] text-white/65">LV {g.level} · VIP {g.vipTier}</div>
-                </div>
-                <span className="text-xs font-extrabold text-pink-200 tabular-nums">
-                  {(g.totalCoins * multiplier).toLocaleString()}
-                </span>
+                ))}
               </div>
-            ))}
-          </div>
+            </>
+          )}
         </div>
       </div>
     );

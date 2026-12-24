@@ -1,0 +1,41 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    function underSizeLimit(maxMB) {
+      return request.resource.size < maxMB * 1024 * 1024;
+    }
+
+    // User profile photos
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && isImage()
+        && underSizeLimit(5);
+    }
+
+    // Live stream & party room cover photos
+    match /covers/{hostId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn()
+        && isImage()
+        && underSizeLimit(8);
+    }
+
+    // Gift images / icons uploaded from Admin Panel
+    match /gifts/{giftId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn()
+        && isImage()
+        && underSizeLimit(4);
+    }
+  }
+}

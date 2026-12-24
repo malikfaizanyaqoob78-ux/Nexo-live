@@ -1,7 +1,135 @@
 import { useState } from "react";
-import { ChevronLeft, Check, Mail } from "lucide-react";
-import { loginWithGoogle, registerWithEmail } from "../services/firebaseService";
+import { ChevronLeft, Check, Mail, Sparkles, ShieldCheck, AlertCircle, Loader2 } from "lucide-react";
+import { formatAuthError, loginWithGoogle, registerWithEmail } from "../services/firebaseService";
 import type { UserProfile } from "../types/app";
+
+interface GoogleLoginScreenProps {
+  onSuccess: (profile: Partial<UserProfile>) => void;
+  onToast: (msg: string) => void;
+}
+
+export function GoogleLoginScreen({ onSuccess, onToast }: GoogleLoginScreenProps) {
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleGoogleSignIn = async () => {
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      const res = await loginWithGoogle();
+      onToast(`Welcome, ${res.name}!`);
+      onSuccess(res.profile);
+    } catch (err) {
+      const msg = formatAuthError(err);
+      setErrorMsg(msg);
+      onToast("Google sign-in failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="nexo-bg-main relative h-full w-full flex flex-col items-center justify-between text-white overflow-hidden px-6 py-10">
+      {/* Decorative purple/pink glow orbs */}
+      <div className="absolute -top-24 -right-16 w-64 h-64 rounded-full bg-[#FF2E93]/35 blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-[#7B2CBF]/45 blur-3xl pointer-events-none" />
+
+      {/* Top badge */}
+      <div className="relative z-10 w-full flex items-center justify-center">
+        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/12 border border-white/20 text-[11px] font-semibold tracking-wide text-pink-100 backdrop-blur-md">
+          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+          Live Video · Voice Parties · Gifts
+        </span>
+      </div>
+
+      {/* Center Brand Hero */}
+      <div className="relative z-10 flex flex-col items-center text-center my-auto">
+        <div className="w-28 h-28 rounded-[30px] overflow-hidden border border-pink-300/45 shadow-[0_18px_55px_rgba(255,46,147,0.5)] mb-5">
+          <img
+            src="/assets/aistudio/NEXO_Live______67c03e9d.webp"
+            alt="NEXO Live Logo"
+            className="w-full h-full object-cover scale-[1.18]"
+          />
+        </div>
+
+        <h1 className="text-[36px] font-extrabold tracking-tight leading-none mb-2">
+          NEXO <span className="text-[#FF5CA8]">Live</span>
+        </h1>
+        <p className="text-[13px] text-white/80 max-w-[260px] leading-relaxed">
+          Sign in with your Gmail account to go live, join voice party rooms, and connect worldwide.
+        </p>
+
+        {/* Feature highlights */}
+        <div className="mt-7 w-full max-w-[290px] grid grid-cols-3 gap-2">
+          {[
+            { label: "Go Live", value: "HD RTC" },
+            { label: "Party Rooms", value: "Voice" },
+            { label: "Global", value: "24/7" },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm py-2.5 px-2 text-center"
+            >
+              <div className="text-[13px] font-extrabold text-amber-200">{stat.value}</div>
+              <div className="text-[10px] text-white/70 mt-0.5">{stat.label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom Sign-In Actions */}
+      <div className="relative z-10 w-full space-y-3">
+        {errorMsg && (
+          <div className="rounded-2xl bg-rose-950/75 border border-rose-400/50 p-3 flex items-start gap-2 text-left backdrop-blur-md">
+            <AlertCircle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+            <p className="text-[11px] leading-relaxed text-rose-100 break-words">{errorMsg}</p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={handleGoogleSignIn}
+          disabled={loading}
+          className="w-full h-[54px] rounded-full bg-white text-[#23123D] font-bold text-[14px] flex items-center justify-center gap-3 shadow-[0_14px_34px_rgba(0,0,0,0.35)] hover:bg-pink-50 active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="w-5 h-5 animate-spin text-[#C2185B]" />
+              Signing in with Google...
+            </>
+          ) : (
+            <>
+              <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M3.5 7.3l3.2 2.4C7.6 7.4 9.6 6 12 6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 8.2 2.4 4.9 4.5 3.5 7.3z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M12 21.6c2.6 0 4.8-.9 6.4-2.4l-3-2.5c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.8-5.6-4.2l-3.2 2.5c1.5 3.2 4.8 5.6 8.8 5.6z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M21.2 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.2l3 2.5c1.8-1.6 2.8-4.1 2.8-8z"
+                />
+              </svg>
+              Continue with Google (Gmail)
+            </>
+          )}
+        </button>
+
+        <div className="flex items-center justify-center gap-1.5 text-[11px] text-white/65 pt-1">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+          <span>Secured by Firebase Authentication</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface SignupScreenProps {
   user: UserProfile;

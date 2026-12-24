@@ -18,6 +18,9 @@ export type AppScreen =
   | "coin-seller"
   | "top-gifter"
   | "withdraw"
+  | "settings"
+  | "store"
+  | "backpack"
   | "admin";
 
 export type HomeTab = "Nearby" | "Popular" | "Featured" | "Explore";
@@ -49,9 +52,12 @@ export interface PortraitStyle {
 // Firestore collection: users
 export interface UserProfile {
   uid: string;
+  userId?: string;
   name: string;
   nexoId: string;
   email: string;
+  photo?: string;
+  deviceId?: string;
   gender: "He/Him" | "She/Her" | "They/Them";
   age: number;
   country: string;
@@ -60,6 +66,8 @@ export interface UserProfile {
   vipTier: number;
   coins: number;
   beans: number; // creator diamonds/earnings withdrawable
+  playsToday?: number;
+  viewsToday?: number;
   followers: number;
   following: number;
   visitors: number;
@@ -69,6 +77,10 @@ export interface UserProfile {
   completedSignup: boolean;
   isHost?: boolean;
   agencyId?: string;
+  ownedItemIds?: string[];
+  equippedEntryId?: string;
+  equippedFrameId?: string;
+  equippedBubbleId?: string;
 }
 
 // Firestore collection: hosts
@@ -93,6 +105,7 @@ export interface HostItem {
   avatarUrl?: string;
   totalGiftsReceived: number;
   agencyName?: string;
+  seatCount?: RoomSeatCount;
 }
 
 // Firestore collection: agencies
@@ -130,23 +143,43 @@ export interface CoinSellerItem {
 export interface GiftItem {
   id: string;
   name: string;
-  price: number; // coins
+  coinPrice: number; // canonical Firestore coin price
+  price: number; // alias kept synced with coinPrice
   beansValue: number; // earnings to host
-  category: "Popular" | "Luxury" | "Romantic" | "Party";
+  category: string;
+  artworkKey?: string;
   emoji: string;
   accentColor: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  active: boolean;
 }
 
 export type RoomLanguage = "English" | "Urdu" | "Saraiki" | "Arabic";
+export type RoomSeatCount = 4 | 6 | 8 | 16;
 
 export interface RoomSeat {
-  seatNumber: number; // 0 = Host seat, 99 = VIP seat, 1..8 = guest seats
+  seatNumber: number; // 0 = Host seat, 99 = VIP seat, 1..16 = guest seats
   userName: string;
   isOccupied: boolean;
   isMuted: boolean;
   isSpeaking: boolean;
   isVip?: boolean;
+  frameId?: string;
   portrait?: PortraitStyle;
+  avatarUrl?: string;
+}
+
+export interface GuestRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  wantsVideo: boolean;
+  preferredSeat?: number;
+  portrait?: PortraitStyle;
+  avatarUrl?: string;
+  timestamp: number;
 }
 
 export interface RoomChatMessage {
@@ -155,6 +188,7 @@ export interface RoomChatMessage {
   text: string;
   isSystem?: boolean;
   isGift?: boolean;
+  bubbleId?: string;
 }
 
 export interface ConversationThread {
@@ -239,4 +273,21 @@ export interface GiftBurst {
   senderName: string;
   recipientName: string;
   gift: GiftItem;
+  pkSide?: "pink" | "blue";
+}
+
+export type StoreCategory = "entry" | "frame" | "bubble" | "vip" | "guardian";
+
+export interface StoreItem {
+  id: string;
+  name: string;
+  category: StoreCategory;
+  price: number; // coins
+  durationDays: number;
+  icon: string;
+  description: string;
+  gradientFrom: string;
+  gradientTo: string;
+  accentColor: string;
+  badgeText?: string;
 }

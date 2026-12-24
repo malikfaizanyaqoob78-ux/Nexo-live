@@ -4,10 +4,16 @@ import type { AppScreen } from "../types/app";
 interface BottomNavProps {
   currentScreen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
+  onOpenBroadcastSheet: () => void;
   unreadCount: number;
 }
 
-export function BottomNav({ currentScreen, onNavigate, unreadCount }: BottomNavProps) {
+export function BottomNav({
+  currentScreen,
+  onNavigate,
+  onOpenBroadcastSheet,
+  unreadCount,
+}: BottomNavProps) {
   const isHome = currentScreen === "home" || currentScreen === "explore";
   const isParty = currentScreen === "rooms" || currentScreen === "realmatch";
   const isMessages = currentScreen === "messages";
@@ -49,10 +55,11 @@ export function BottomNav({ currentScreen, onNavigate, unreadCount }: BottomNavP
           <span className="text-[10px] font-semibold mt-0.5 leading-none">Party</span>
         </button>
 
-        {/* Center raised pink Go Live button */}
+        {/* Center raised pink camera button opens Broadcast & Rooms sheet */}
         <button
-          onClick={() => onNavigate("go-live")}
-          aria-label="Go Live"
+          type="button"
+          onClick={onOpenBroadcastSheet}
+          aria-label="Broadcast & Rooms"
           className="nexo-pink-btn -mt-5 w-[56px] h-[56px] rounded-full flex items-center justify-center text-white border-[3px] border-white/35 transition-transform hover:scale-105 cursor-pointer shrink-0"
         >
           <Video className="w-6 h-6 fill-white/95" />

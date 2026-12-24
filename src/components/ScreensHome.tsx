@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search, Bell, Eye, Radio, Video, X } from "lucide-react";
+import { Search, Bell, Eye, Radio, Mic, X } from "lucide-react";
 import { COUNTRIES } from "../data/seedData";
 import type {
   AppScreen,
@@ -7,7 +7,6 @@ import type {
   CountryCode,
   HomeTab,
   HostItem,
-  RoomLanguage,
 } from "../types/app";
 import { CountryFlag, HostPortrait, PopularEventsBanner } from "./AvatarArt";
 
@@ -19,7 +18,7 @@ interface ScreensHomeProps {
   onTabChange: (tab: HomeTab) => void;
   onSelectHost: (host: HostItem) => void;
   onNavigate: (screen: AppScreen) => void;
-  onCreatePartyRoom: (title: string, language: RoomLanguage, type: "Audio Room" | "Video Room") => void;
+  onOpenBroadcastSheet: () => void;
   onOpenNotifications: () => void;
 }
 
@@ -33,16 +32,12 @@ export function ScreensHome({
   onTabChange,
   onSelectHost,
   onNavigate,
-  onCreatePartyRoom,
+  onOpenBroadcastSheet,
   onOpenNotifications,
 }: ScreensHomeProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedCountry, setSelectedCountry] = useState<CountryCode | "ALL">("ALL");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [partyTitle, setPartyTitle] = useState("");
-  const [partyLang, setPartyLang] = useState<RoomLanguage>("Urdu");
-  const [partyType, setPartyType] = useState<"Audio Room" | "Video Room">("Audio Room");
 
   const effectiveTab: HomeTab = mode === "explore" ? "Explore" : activeTab;
 
@@ -64,14 +59,6 @@ export function ScreensHome({
     selectedCountry === "ALL" ? h.isTrending : h.countryCode === selectedCountry
   );
 
-  const handleSubmitParty = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = partyTitle.trim() || `${partyLang} Live Party`;
-    onCreatePartyRoom(title, partyLang, partyType);
-    setPartyTitle("");
-    setCreateOpen(false);
-  };
-
   return (
     <div className="nexo-bg-main h-full flex flex-col text-white overflow-hidden relative">
       {/* Top Header */}
@@ -82,9 +69,18 @@ export function ScreensHome({
             onTabChange("Nearby");
             onNavigate("home");
           }}
-          className="text-[22px] font-extrabold tracking-tight text-white cursor-pointer"
+          className="flex items-center gap-2 text-[21px] font-extrabold tracking-tight text-white cursor-pointer"
         >
-          NEXO Live
+          <span className="w-8 h-8 rounded-[10px] overflow-hidden border border-pink-300/40 shadow-[0_0_14px_rgba(255,46,147,0.45)] shrink-0">
+            <img
+              src="/assets/aistudio/NEXO_Live______67c03e9d.webp"
+              alt="NEXO Live"
+              className="w-full h-full object-cover scale-[1.18]"
+            />
+          </span>
+          <span>
+            NEXO <span className="text-[#FF5CA8]">Live</span>
+          </span>
         </button>
 
         <div className="flex items-center gap-2">
@@ -257,100 +253,40 @@ export function ScreensHome({
         </div>
 
         {filteredHosts.length === 0 && (
-          <div className="text-center py-14 text-white/70 text-xs">
-            No live hosts match your filter. Try clearing the search or country chip.
+          <div className="nexo-card-glass rounded-3xl px-5 py-14 text-center mt-2">
+            <div className="w-14 h-14 mx-auto rounded-full bg-white/12 border border-white/15 flex items-center justify-center mb-3">
+              <Radio className="w-7 h-7 text-pink-300" />
+            </div>
+            <div className="text-[15px] font-extrabold text-white">No one is live yet</div>
+            <p className="text-[11px] text-white/68 mt-1 max-w-[220px] mx-auto">
+              Be the first to start a live stream or create a party room.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenBroadcastSheet}
+              className="nexo-pink-btn mt-4 px-5 h-9 rounded-full text-xs font-bold text-white cursor-pointer"
+            >
+              Go Live
+            </button>
           </div>
         )}
       </div>
 
-      {/* Floating round pink video button on RIGHT side with "Create Party" text under it */}
+      {/* Floating round pink MIC button bottom right above bottom navigation */}
       {mode === "home" && (
         <button
-          onClick={() => setCreateOpen(true)}
-          aria-label="Create Party"
+          type="button"
+          onClick={onOpenBroadcastSheet}
+          aria-label="Broadcast & Rooms"
           className="absolute right-3.5 bottom-[86px] z-30 flex flex-col items-center gap-1 cursor-pointer group"
         >
           <span className="nexo-pink-btn w-[52px] h-[52px] rounded-full flex items-center justify-center text-white border-2 border-white/40 group-hover:scale-105 transition-transform">
-            <Video className="w-6 h-6 fill-white/95" />
+            <Mic className="w-6 h-6" />
           </span>
           <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[9px] font-extrabold text-white whitespace-nowrap shadow-md">
-            Create Party
+            Go Live
           </span>
         </button>
-      )}
-
-      {/* Create Party Room Modal */}
-      {createOpen && (
-        <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end animate-fade-in">
-          <div className="flex-1" onClick={() => setCreateOpen(false)} />
-          <form
-            onSubmit={handleSubmitParty}
-            className="animate-sheet-in w-full rounded-t-[28px] bg-gradient-to-b from-[#5A189A] via-[#3A1173] to-[#24094E] border-t border-white/25 p-5 space-y-3.5"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-white">Create Party Room</h3>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/14 flex items-center justify-center cursor-pointer"
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <input
-              value={partyTitle}
-              onChange={(e) => setPartyTitle(e.target.value)}
-              placeholder="Room name (e.g. Multan Night Vibes)"
-              className="w-full h-11 px-4 rounded-xl bg-white/12 border border-white/20 text-xs text-white placeholder:text-white/55 focus:outline-none focus:border-[#FF5CA8]"
-            />
-
-            <div>
-              <div className="text-[11px] font-semibold text-white/80 mb-1.5">Room Language</div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(["Urdu", "Saraiki", "English", "Arabic"] as RoomLanguage[]).map((lang) => (
-                  <button
-                    type="button"
-                    key={lang}
-                    onClick={() => setPartyLang(lang)}
-                    className={`py-2 rounded-xl text-[11px] font-bold cursor-pointer border ${
-                      partyLang === lang
-                        ? "nexo-pink-btn border-pink-200/60 text-white"
-                        : "bg-white/10 border-white/15 text-white/75"
-                    }`}
-                  >
-                    {lang}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {(["Audio Room", "Video Room"] as const).map((t) => (
-                <button
-                  type="button"
-                  key={t}
-                  onClick={() => setPartyType(t)}
-                  className={`h-10 rounded-xl text-xs font-bold cursor-pointer border ${
-                    partyType === t
-                      ? "bg-[#FF2E93]/35 border-[#FF5CA8] text-white"
-                      : "bg-white/10 border-white/15 text-white/75"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="submit"
-              className="nexo-pink-btn w-full h-11 rounded-full text-sm font-bold text-white cursor-pointer"
-            >
-              Start Party Room
-            </button>
-          </form>
-        </div>
       )}
     </div>
   );

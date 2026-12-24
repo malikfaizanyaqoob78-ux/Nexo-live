@@ -182,6 +182,113 @@ body,
   animation: nexoFadeIn 0.18s ease-out forwards;
 }
 
+@keyframes nexoHeartFly {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.45) rotate(0deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--drift, 0px) * 0.25), -26px) scale(1.15) rotate(var(--rot, -8deg));
+  }
+  75% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--drift, 0px)), -190px) scale(1.35) rotate(var(--rot, 12deg));
+  }
+}
+
+.animate-heart-fly {
+  animation: nexoHeartFly 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes nexoGrandEntry {
+  0% {
+    opacity: 0;
+    transform: translateX(105%) scale(0.92);
+  }
+  14% {
+    opacity: 1;
+    transform: translateX(0%) scale(1.02);
+  }
+  20% {
+    transform: translateX(0%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateX(0%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-95%) scale(0.94);
+  }
+}
+
+.animate-grand-entry {
+  animation: nexoGrandEntry 3.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes nexoGiftFullscreen {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  24% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+
+.animate-gift-fullscreen {
+  animation: nexoGiftFullscreen 2.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes nexoCrownPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.5) rotate(-12deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.14) rotate(5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+.animate-crown-pop {
+  animation: nexoCrownPop 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes nexoPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 18px rgba(255, 46, 147, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 32px rgba(251, 191, 36, 0.72);
+  }
+}
+
+.animate-pulse-glow {
+  animation: nexoPulseGlow 2s ease-in-out infinite;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -190,7 +297,12 @@ body,
   .animate-nexo-gift,
   .animate-speak-ring,
   .animate-sheet-in,
-  .animate-fade-in {
+  .animate-fade-in,
+  .animate-heart-fly,
+  .animate-grand-entry,
+  .animate-gift-fullscreen,
+  .animate-crown-pop,
+  .animate-pulse-glow {
     animation: none;
   }
 }

@@ -36,6 +36,50 @@ export function ScreensMatch({
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [muted, setMuted] = useState(false);
 
+  if (hosts.length === 0) {
+    return (
+      <div className="nexo-bg-match h-full flex flex-col text-white overflow-hidden">
+        <header className="px-4 pt-4 pb-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onNavigate("realmatch")}
+              className="nexo-pink-btn px-4 py-1.5 rounded-full text-[13px] font-bold text-white cursor-pointer"
+            >
+              Realmatch
+            </button>
+            <button
+              onClick={() => onNavigate("messages")}
+              className="px-3 py-1.5 rounded-full text-[13px] font-semibold text-white/80 hover:text-white cursor-pointer"
+            >
+              Messages
+            </button>
+          </div>
+          <button
+            onClick={() => onNavigate("profile")}
+            className="w-9 h-9 rounded-full overflow-hidden border-2 border-white/40 cursor-pointer shrink-0"
+            aria-label="My Profile"
+          >
+            <HostPortrait
+              portrait={currentUser.portrait}
+              avatarUrl={currentUser.photo || currentUser.avatarUrl}
+              alt={currentUser.name || "Profile"}
+              variant="circle"
+            />
+          </button>
+        </header>
+        <div className="flex-1 flex flex-col items-center justify-center px-6 text-center pb-24">
+          <div className="w-16 h-16 rounded-full bg-white/12 border border-white/15 flex items-center justify-center mb-3">
+            <Video className="w-7 h-7 text-pink-300" />
+          </div>
+          <h2 className="text-[17px] font-extrabold text-white">No one is live yet</h2>
+          <p className="text-[12px] text-white/70 mt-1 max-w-[230px]">
+            When real creators go live, their profiles will appear here.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const activeHost = hosts[index % hosts.length];
   const isLiked = likedIds.includes(activeHost.id);
 

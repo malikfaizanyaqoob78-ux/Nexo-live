@@ -15,7 +15,12 @@ import {
   Building2,
   Store,
   ShieldCheck,
+  Database,
+  Upload,
+  Play,
+  Video,
 } from "lucide-react";
+import { uploadGiftImage, uploadGiftVideo } from "../services/firebaseService";
 import type {
   AgencyItem,
   BannerItem,
@@ -34,18 +39,23 @@ interface AdminPanelProps {
   agencies: AgencyItem[];
   coinSellers: CoinSellerItem[];
   gifts: GiftItem[];
+  giftsError?: string | null;
   coinPackages: CoinPackage[];
   transactions: WalletTransaction[];
   banners: BannerItem[];
   reports: ReportItem[];
   onClose: () => void;
   onAddGift: (gift: Omit<GiftItem, "id">) => void;
+  onToggleGiftActive: (giftId: string, active: boolean) => void;
+  onDeleteGift: (giftId: string) => void;
+  onTestGift: (gift: GiftItem) => void;
   onAddCoinPackage: (pkg: Omit<CoinPackage, "id">) => void;
   onUpdateBanner: (banner: BannerItem) => void;
   onUpdateTxStatus: (txId: string, status: WalletTransaction["status"]) => void;
   onUpdateReportStatus: (reportId: string, status: ReportItem["status"]) => void;
   onDeleteRoom: (hostId: string) => void;
   onAddBonusCoins: (amount: number) => void;
+  onSeedFirestore: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -65,24 +75,35 @@ export function AdminPanel({
   agencies,
   coinSellers,
   gifts,
+  giftsError,
   coinPackages,
   transactions,
   banners,
   reports,
   onClose,
   onAddGift,
+  onToggleGiftActive,
+  onDeleteGift,
+  onTestGift,
   onAddCoinPackage,
   onUpdateBanner,
   onUpdateTxStatus,
   onUpdateReportStatus,
   onDeleteRoom,
   onAddBonusCoins,
+  onSeedFirestore,
   onToast,
 }: AdminPanelProps) {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [newGiftName, setNewGiftName] = useState("");
-  const [newGiftPrice, setNewGiftPrice] = useState("150");
-  const [newGiftEmoji, setNewGiftEmoji] = useState("💎");
+  const [newGiftCoinPrice, setNewGiftCoinPrice] = useState("150");
+  const [newGiftArtworkKey, setNewGiftArtworkKey] = useState("");
+  const [newGiftCategory, setNewGiftCategory] = useState<string>("Popular");
+  const [newGiftImageUrl, setNewGiftImageUrl] = useState("");
+  const [newGiftVideoUrl, setNewGiftVideoUrl] = useState("");
+  const [uploadingGiftImg, setUploadingGiftImg] = useState(false);
+  const [uploadingGiftVid, setUploadingGiftVid] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [newPkgCoins, setNewPkgCoins] = useState("5000");
   const [newPkgBonus, setNewPkgBonus] = useState("800");
   const [newPkgPrice, setNewPkgPrice] = useState("$39.99");
@@ -161,15 +182,32 @@ export function AdminPanel({
                   Manage live rooms, users, gifts, coin packs, banners, withdrawals &amp; reports
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  onAddBonusCoins(1000);
-                  onToast("Added 1,000 bonus coins to active user");
-                }}
-                className="nexo-pink-btn px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
-              >
-                +1,000 Coins to User
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={seeding}
+                  onClick={async () => {
+                    setSeeding(true);
+                    try {
+                      await onSeedFirestore();
+                    } finally {
+                      setSeeding(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-full bg-white/14 hover:bg-white/22 border border-white/20 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Database className="w-3.5 h-3.5 text-pink-300" />
+                  {seeding ? "Seeding..." : "Seed 10 Collections"}
+                </button>
+                <button
+                  onClick={() => {
+                    onAddBonusCoins(1000);
+                    onToast("Added 1,000 bonus coins to active user");
+                  }}
+                  className="nexo-pink-btn px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
+                >
+                  +1,000 Coins to User
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -257,58 +295,250 @@ export function AdminPanel({
 
         {tab === "gifts" && (
           <div className="max-w-4xl space-y-4">
-            <h1 className="text-xl font-extrabold">Manage Gifts ({gifts.length})</h1>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-xl font-extrabold">Manage Firestore Gifts ({gifts.length})</h1>
+                <p className="text-[11px] text-white/65">
+                  Real-time <code>onSnapshot</code> query: <code>gifts</code> where <code>active == true</code> (<code>nexo-live-22916</code>, <code>(default)</code>).
+                </p>
+              </div>
+            </div>
+
+            {giftsError && (
+              <div className="rounded-2xl bg-rose-500/20 border border-rose-300/45 p-3.5 flex items-start gap-2.5 text-xs text-rose-100 break-words">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">Firestore Error (gifts)</div>
+                  <div className="mt-0.5">{giftsError}</div>
+                </div>
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!newGiftName.trim()) return;
-                const price = Math.max(10, Number(newGiftPrice) || 100);
+                if (!newGiftName.trim()) {
+                  onToast("Enter a gift name");
+                  return;
+                }
+                const coinPrice = Math.max(0, Number(newGiftCoinPrice) || 0);
+                const img = newGiftImageUrl.trim() || undefined;
+                const video = newGiftVideoUrl.trim() || undefined;
+                const artworkKey = newGiftArtworkKey.trim() || undefined;
                 onAddGift({
                   name: newGiftName.trim(),
-                  price,
-                  beansValue: Math.round(price * 0.8),
-                  category: "Luxury",
-                  emoji: newGiftEmoji || "💎",
+                  coinPrice,
+                  price: coinPrice,
+                  beansValue: Math.round(coinPrice * 0.8),
+                  category: newGiftCategory.trim() || "General",
+                  artworkKey,
+                  emoji: "🎁",
                   accentColor: "#FF2E93",
+                  imageUrl: img,
+                  thumbnailUrl: img,
+                  videoUrl: video,
+                  active: true,
                 });
                 setNewGiftName("");
+                setNewGiftArtworkKey("");
+                setNewGiftImageUrl("");
+                setNewGiftVideoUrl("");
               }}
-              className="nexo-card-glass rounded-2xl p-4 flex flex-wrap gap-2.5"
+              className="nexo-card-glass rounded-2xl p-4 space-y-3"
             >
-              <input
-                value={newGiftEmoji}
-                onChange={(e) => setNewGiftEmoji(e.target.value)}
-                className="w-14 h-10 rounded-xl bg-white/12 border border-white/20 text-center text-lg"
-                aria-label="Gift emoji"
-              />
-              <input
-                value={newGiftName}
-                onChange={(e) => setNewGiftName(e.target.value)}
-                placeholder="New gift name"
-                className="flex-1 min-w-[160px] h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
-              />
-              <input
-                type="number"
-                value={newGiftPrice}
-                onChange={(e) => setNewGiftPrice(e.target.value)}
-                placeholder="Coins"
-                className="w-28 h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white tabular-nums"
-              />
-              <button type="submit" className="nexo-pink-btn px-4 h-10 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer">
-                <Plus className="w-4 h-4" />
-                Add Gift
-              </button>
+              <div className="grid sm:grid-cols-4 gap-2.5">
+                <input
+                  value={newGiftName}
+                  onChange={(e) => setNewGiftName(e.target.value)}
+                  placeholder="name (e.g. Royal Car)"
+                  className="h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={newGiftCoinPrice}
+                  onChange={(e) => setNewGiftCoinPrice(e.target.value)}
+                  placeholder="coinPrice"
+                  className="h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white tabular-nums"
+                />
+                <input
+                  value={newGiftCategory}
+                  onChange={(e) => setNewGiftCategory(e.target.value)}
+                  placeholder="category"
+                  className="h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
+                />
+                <input
+                  value={newGiftArtworkKey}
+                  onChange={(e) => setNewGiftArtworkKey(e.target.value)}
+                  placeholder="artworkKey (optional)"
+                  className="h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <div className="flex gap-2">
+                  <input
+                    value={newGiftImageUrl}
+                    onChange={(e) => setNewGiftImageUrl(e.target.value)}
+                    placeholder="imageUrl (https://...)"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
+                  />
+                  <label className="h-10 px-3 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5 text-pink-300" />
+                    {uploadingGiftImg ? "..." : "Image"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setUploadingGiftImg(true);
+                        try {
+                          const url = await uploadGiftImage(`gift_${Date.now()}`, file);
+                          setNewGiftImageUrl(url);
+                          onToast("Image uploaded");
+                        } catch {
+                          onToast("Image upload failed");
+                        } finally {
+                          setUploadingGiftImg(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    value={newGiftVideoUrl}
+                    onChange={(e) => setNewGiftVideoUrl(e.target.value)}
+                    placeholder="videoUrl (.mp4 / .webm)"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/12 border border-white/20 text-xs text-white"
+                  />
+                  <label className="h-10 px-3 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0">
+                    <Video className="w-3.5 h-3.5 text-sky-300" />
+                    {uploadingGiftVid ? "..." : "Video"}
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setUploadingGiftVid(true);
+                        try {
+                          const url = await uploadGiftVideo(`gift_${Date.now()}`, file);
+                          setNewGiftVideoUrl(url);
+                          onToast("Gift video uploaded");
+                        } catch {
+                          onToast("Gift video upload failed");
+                        } finally {
+                          setUploadingGiftVid(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="nexo-pink-btn px-5 h-10 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Active Gift to Firestore
+                </button>
+              </div>
             </form>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {gifts.map((g) => (
-                <div key={g.id} className="nexo-card-glass rounded-2xl p-3 text-center">
-                  <div className="text-3xl mb-1">{g.emoji}</div>
-                  <div className="text-xs font-bold truncate">{g.name}</div>
-                  <div className="text-[11px] text-amber-300 tabular-nums">{g.price} coins</div>
-                </div>
-              ))}
-            </div>
+            {gifts.length === 0 ? (
+              <div className="nexo-card-glass rounded-2xl p-10 text-center">
+                <Gift className="w-9 h-9 text-pink-300 mx-auto mb-2" />
+                <div className="text-sm font-bold">No active gifts in Firestore yet</div>
+                <p className="text-xs text-white/65 mt-1">
+                  Add a gift above or set <code>active: true</code> in Firestore <code>nexo-live-22916</code> / <code>gifts</code>.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {gifts.map((g) => {
+                  const isActive = g.active === true;
+                  return (
+                    <div
+                      key={g.id}
+                      className={`nexo-card-glass rounded-2xl p-3.5 border ${
+                        isActive ? "border-emerald-300/35" : "border-white/10 opacity-75"
+                      } flex flex-col gap-3`}
+                    >
+                      <div className="flex items-center gap-3">
+                        {g.imageUrl ? (
+                          <img
+                            src={g.imageUrl}
+                            alt={g.name}
+                            referrerPolicy="no-referrer"
+                            className="w-14 h-14 rounded-xl object-cover border border-white/20 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-14 h-14 rounded-xl bg-white/10 flex items-center justify-center text-3xl shrink-0">
+                            {g.emoji}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold truncate">{g.name}</div>
+                          <div className="text-xs text-amber-300 font-bold tabular-nums">
+                            {g.coinPrice.toLocaleString()} coins
+                          </div>
+                          <div className="text-[10px] text-white/65 flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span>{g.category}</span>
+                            {g.artworkKey && (
+                              <span className="px-1.5 py-0.5 rounded bg-white/12 text-pink-200 font-mono">
+                                {g.artworkKey}
+                              </span>
+                            )}
+                            {g.videoUrl && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 font-bold">
+                                VIDEO
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onToggleGiftActive(g.id, !isActive)}
+                          className={`flex-1 h-8 rounded-full text-[11px] font-bold cursor-pointer border ${
+                            isActive
+                              ? "bg-emerald-500/25 border-emerald-300/45 text-emerald-100"
+                              : "bg-white/10 border-white/20 text-white/70"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Hidden"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onTestGift(g)}
+                          className="nexo-pink-btn px-3 h-8 rounded-full text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-white" />
+                          Test
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteGift(g.id)}
+                          aria-label="Delete gift"
+                          className="w-8 h-8 rounded-full bg-rose-500/25 hover:bg-rose-500/45 border border-rose-300/40 flex items-center justify-center text-rose-100 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

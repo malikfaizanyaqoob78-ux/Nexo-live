@@ -1,6 +1,6 @@
 {
   "name": "NEXO Live",
-  "description": "Live video streaming, voice party rooms, Realmatch discovery, messaging, virtual gifts, and creator economy powered by Agora RTC, Railway token backend, and Firebase.",
+  "description": "Live video streaming, multi-guest live, voice party rooms, PK battles, Realmatch discovery, messaging, virtual gifts, and creator economy powered by LiveKit and Firebase.",
   "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

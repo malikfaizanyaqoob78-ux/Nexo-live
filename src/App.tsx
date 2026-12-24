@@ -4,7 +4,6 @@ import {
   INITIAL_AGENCIES,
   INITIAL_BANNERS,
   INITIAL_COIN_SELLERS,
-  INITIAL_GIFTS,
   INITIAL_HOSTS,
   INITIAL_REPORTS,
   INITIAL_THREADS,
@@ -15,12 +14,18 @@ import {
   createAgencyInFirestore,
   createCoinPackageInFirestore,
   createGiftInFirestore,
+  updateGiftInFirestore,
+  deleteGiftInFirestore,
   createPartyRoomInFirestore,
+  deleteCurrentUserAccount,
   deleteRoomInFirestore,
   saveBannerInFirestore,
   saveTransactionInFirestore,
   saveUserProfileToFirestore,
+  seedAllFirestoreCollections,
+  signOutUser,
   subscribeAgencies,
+  subscribeAuthState,
   subscribeBanners,
   subscribeCoinPackages,
   subscribeCoinSellers,
@@ -29,6 +34,7 @@ import {
   subscribeReports,
   subscribeRooms,
   subscribeTransactions,
+  syncAuthenticatedUserDoc,
   updateReportStatusInFirestore,
   updateUserBalanceInFirestore,
 } from "./services/firebaseService";
@@ -46,31 +52,59 @@ import type {
   ReportItem,
   RoomChatMessage,
   RoomLanguage,
+  RoomSeatCount,
+  StoreItem,
   UserProfile,
   WalletTransaction,
 } from "./types/app";
 import { BottomNav } from "./components/BottomNav";
+import { BroadcastSheet } from "./components/BroadcastSheet";
 import { GiftSheet } from "./components/GiftSheet";
+import { FullScreenGiftOverlay } from "./components/LiveEffects";
 import { ScreensHome } from "./components/ScreensHome";
 import { ScreensMatch } from "./components/ScreensMatch";
 import { PopularRoomsScreen, VoiceRoomScreen } from "./components/ScreensRooms";
 import { ChatScreen, MessagesListScreen } from "./components/ScreensChat";
-import { SignupScreen } from "./components/ScreensAuth";
+import { GoogleLoginScreen, SignupScreen } from "./components/ScreensAuth";
 import { LiveBroadcastScreen } from "./components/ScreensLive";
 import { ScreensProfile } from "./components/ScreensProfile";
-import { SetupGuideModal } from "./components/SetupGuideModal";
+import { BackpackScreen, StoreScreen } from "./components/ScreensStore";
+import { SettingsScreen, type AppSettingsState } from "./components/SettingsScreen";
 import { AdminPanel } from "./components/AdminPanel";
-import { Settings, ShieldCheck } from "lucide-react";
 
 const STORAGE_KEYS = {
-  user: "nexo_live_user_v1",
-  threads: "nexo_live_threads_v1",
-  transactions: "nexo_live_tx_v1",
-  agencies: "nexo_live_agencies_v1",
-  banners: "nexo_live_banners_v1",
-  reports: "nexo_live_reports_v1",
-  gifts: "nexo_live_gifts_v1",
-  packages: "nexo_live_packages_v1",
+  user: "nexo_live_user_v2",
+  threads: "nexo_live_threads_v2",
+  transactions: "nexo_live_tx_v2",
+  agencies: "nexo_live_agencies_v2",
+  banners: "nexo_live_banners_v2",
+  reports: "nexo_live_reports_v2",
+  gifts: "nexo_live_gifts_v2",
+  packages: "nexo_live_packages_v2",
+  settings: "nexo_live_settings_v2",
+};
+
+const LEGACY_KEYS = [
+  "nexo_live_user_v1",
+  "nexo_live_threads_v1",
+  "nexo_live_tx_v1",
+  "nexo_live_agencies_v1",
+  "nexo_live_banners_v1",
+  "nexo_live_reports_v1",
+  "nexo_live_gifts_v1",
+  "nexo_live_gifts_v2",
+  "nexo_live_packages_v1",
+];
+
+const DEFAULT_SETTINGS: AppSettingsState = {
+  language: "English",
+  notifications: true,
+  privacy: {
+    showOnline: true,
+    allowVideoCalls: true,
+    showInNearby: true,
+  },
+  blockedUsers: [],
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -82,11 +116,7 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
-const INITIAL_ROOM_MESSAGES: RoomChatMessage[] = [
-  { id: "rm_1", sender: "Munna khan", text: "to the room", isSystem: true },
-  { id: "rm_2", sender: "Karina", text: "to the room", isSystem: true },
-  { id: "rm_3", sender: "MR BABY", text: "to the room", isSystem: true },
-];
+const INITIAL_ROOM_MESSAGES: RoomChatMessage[] = [];
 
 const QUICK_NAV_ITEMS: Array<{ screen: AppScreen; label: string }> = [
   { screen: "home", label: "Home" },
@@ -105,8 +135,11 @@ const QUICK_NAV_ITEMS: Array<{ screen: AppScreen; label: string }> = [
   { screen: "gifts", label: "Gifts" },
   { screen: "agency", label: "Agency" },
   { screen: "coin-seller", label: "Coin Seller" },
+  { screen: "store", label: "Store" },
+  { screen: "backpack", label: "Backpack" },
   { screen: "top-gifter", label: "Top Gifter" },
   { screen: "withdraw", label: "Withdraw" },
+  { screen: "settings", label: "Settings" },
 ];
 
 export default function App() {
@@ -127,9 +160,9 @@ export default function App() {
     readStorage(STORAGE_KEYS.agencies, INITIAL_AGENCIES)
   );
   const [coinSellers, setCoinSellers] = useState<CoinSellerItem[]>(INITIAL_COIN_SELLERS);
-  const [gifts, setGifts] = useState<GiftItem[]>(() =>
-    readStorage(STORAGE_KEYS.gifts, INITIAL_GIFTS)
-  );
+  const [gifts, setGifts] = useState<GiftItem[]>([]);
+  const [giftsError, setGiftsError] = useState<string | null>(null);
+  const [giftsErrorDismissed, setGiftsErrorDismissed] = useState(false);
   const [coinPackages, setCoinPackages] = useState<CoinPackage[]>(() =>
     readStorage(STORAGE_KEYS.packages, COIN_PACKAGES)
   );
@@ -146,16 +179,107 @@ export default function App() {
     readStorage(STORAGE_KEYS.transactions, INITIAL_TRANSACTIONS)
   );
 
-  const [activeHost, setActiveHost] = useState<HostItem>(INITIAL_HOSTS[0]);
-  const [activeRoomLang, setActiveRoomLang] = useState<RoomLanguage>("Urdu");
-  const [activeThreadId, setActiveThreadId] = useState<string>(INITIAL_THREADS[1].id);
+  const [activeHost, setActiveHost] = useState<HostItem | null>(null);
+  const [activeRoomLang, setActiveRoomLang] = useState<RoomLanguage>("English");
+  const [activeSeatCount, setActiveSeatCount] = useState<RoomSeatCount>(8);
+  const [pkScores, setPkScores] = useState<{ pink: number; blue: number }>({ pink: 0, blue: 0 });
+  const [giftPkSide, setGiftPkSide] = useState<"pink" | "blue" | undefined>(undefined);
+  const [activeThreadId, setActiveThreadId] = useState<string>("");
   const [roomMessages, setRoomMessages] = useState<RoomChatMessage[]>(INITIAL_ROOM_MESSAGES);
   const [giftTarget, setGiftTarget] = useState<HostItem | null>(null);
+  const [broadcastSheetOpen, setBroadcastSheetOpen] = useState(false);
   const [giftBurst, setGiftBurst] = useState<GiftBurst | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettingsState>(() =>
+    readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
+  );
+  const [authReady, setAuthReady] = useState(false);
+  const [authUid, setAuthUid] = useState<string | null>(null);
 
-  // Persist local preview state
+  // Purge any old v1 fake demo caches
+  useEffect(() => {
+    try {
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeAuthState((fbUser) => {
+      setAuthUid(fbUser?.uid || null);
+      if (fbUser) {
+        setUser((prev) => ({
+          ...prev,
+          uid: fbUser.uid,
+          userId: fbUser.uid,
+          email: fbUser.email || prev.email,
+          name: fbUser.displayName || prev.name,
+          photo: fbUser.photoURL || prev.photo,
+          avatarUrl: fbUser.photoURL || prev.avatarUrl,
+        }));
+        void syncAuthenticatedUserDoc(fbUser).then((synced) => {
+          setUser((prev) => ({
+            ...prev,
+            ...synced,
+          }));
+        });
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await signOutUser();
+      setAuthUid(null);
+      setUser(INITIAL_USER);
+      setGifts([]);
+      setGiftsError(null);
+      setGiftsErrorDismissed(false);
+      localStorage.removeItem(STORAGE_KEYS.user);
+      setScreen("home");
+      showToast("Logged out successfully");
+    } catch {
+      showToast("Could not log out. Try again.");
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteCurrentUserAccount();
+    setAuthUid(null);
+    setUser(INITIAL_USER);
+    Object.values(STORAGE_KEYS).forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore
+      }
+    });
+    setScreen("home");
+    showToast("Account deleted");
+  };
+
+  const handleClearCache = () => {
+    try {
+      [
+        STORAGE_KEYS.threads,
+        STORAGE_KEYS.transactions,
+        STORAGE_KEYS.agencies,
+        STORAGE_KEYS.banners,
+        STORAGE_KEYS.reports,
+        STORAGE_KEYS.gifts,
+        STORAGE_KEYS.packages,
+        ...LEGACY_KEYS,
+      ].forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // ignore
+    }
+    showToast("Cache cleared");
+  };
+
+  // Persist local state
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(user));
@@ -164,14 +288,14 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.agencies, JSON.stringify(agencies));
       localStorage.setItem(STORAGE_KEYS.banners, JSON.stringify(banners));
       localStorage.setItem(STORAGE_KEYS.reports, JSON.stringify(reports));
-      localStorage.setItem(STORAGE_KEYS.gifts, JSON.stringify(gifts));
       localStorage.setItem(STORAGE_KEYS.packages, JSON.stringify(coinPackages));
+      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     } catch {
       // ignore storage quota errors
     }
-  }, [user, threads, transactions, agencies, banners, reports, gifts, coinPackages]);
+  }, [user, threads, transactions, agencies, banners, reports, coinPackages, settings]);
 
-  // Real-time Firestore onSnapshot listeners for all collections
+  // Public catalog Firestore listeners
   useEffect(() => {
     const unsubs = [
       subscribeHosts((items) => setHosts(items)),
@@ -184,14 +308,32 @@ export default function App() {
       }),
       subscribeAgencies((items) => setAgencies(items)),
       subscribeCoinSellers((items) => setCoinSellers(items)),
-      subscribeGifts((items) => setGifts(items)),
       subscribeCoinPackages((items) => setCoinPackages(items)),
-      subscribeTransactions((items) => setTransactions(items)),
       subscribeBanners((items) => setBanners(items)),
-      subscribeReports((items) => setReports(items)),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
+
+  // Auth-gated Firestore listeners (including real-time gifts with where("active", "==", true))
+  useEffect(() => {
+    if (!authReady || !authUid) return;
+    const unsubs = [
+      subscribeGifts(
+        (items) => {
+          setGifts(items);
+          setGiftsError(null);
+          setGiftsErrorDismissed(false);
+        },
+        (errMsg) => {
+          setGiftsError(errMsg);
+          setGiftsErrorDismissed(false);
+        }
+      ),
+      subscribeTransactions((items) => setTransactions(items)),
+      subscribeReports((items) => setReports(items)),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [authReady, authUid]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -209,6 +351,32 @@ export default function App() {
     () => threads.find((t) => t.id === activeThreadId) || threads[0],
     [threads, activeThreadId]
   );
+
+  const selfHostFallback: HostItem = useMemo(
+    () => ({
+      id: `self_${user.uid || "host"}`,
+      name: user.name || "Live Host",
+      age: user.age || 24,
+      country: user.country || "Global",
+      countryCode: user.countryCode || "US",
+      level: user.level || 1,
+      viewers: 1,
+      roomType: "Video Room",
+      roomTitle: `${user.name || "My"} Live`,
+      subtitle: "Live now on NEXO Live",
+      category: "Nearby",
+      channelName: `live_${user.nexoId || user.uid || "main"}`,
+      isOnline: true,
+      likes: 0,
+      tags: [settings.language],
+      portrait: user.portrait,
+      avatarUrl: user.photo || user.avatarUrl,
+      totalGiftsReceived: 0,
+    }),
+    [user, settings.language]
+  );
+
+  const currentHost = activeHost || hosts[0] || selfHostFallback;
 
   const updateUser = (updates: Partial<UserProfile>) => {
     setUser((prev) => {
@@ -232,11 +400,12 @@ export default function App() {
   const handleCreatePartyRoom = (
     title: string,
     language: RoomLanguage,
-    type: "Audio Room" | "Video Room"
+    type: "Audio Room" | "Video Room",
+    seatCount: RoomSeatCount = 8
   ) => {
     const newRoom: HostItem = {
       id: `room_${Date.now()}`,
-      name: user.name,
+      name: user.name || "Host",
       age: user.age,
       country: user.country,
       countryCode: user.countryCode,
@@ -244,26 +413,33 @@ export default function App() {
       viewers: 1,
       roomType: type,
       roomTitle: title,
-      subtitle: `${language} party room live now!`,
+      subtitle: `${language} party room · ${seatCount} seats`,
       category: "Nearby",
       channelName: `nexo_party_${Date.now()}`,
       isOnline: true,
       isTrending: true,
       likes: 0,
-      tags: [language, "Party"],
+      tags: [language, "Party", `${seatCount} seats`],
       totalGiftsReceived: 0,
+      seatCount,
       portrait: user.portrait,
-      avatarUrl: user.avatarUrl,
+      avatarUrl: user.photo || user.avatarUrl,
     };
     setHosts((prev) => [newRoom, ...prev]);
     setActiveHost(newRoom);
     setActiveRoomLang(language);
+    setActiveSeatCount(seatCount);
     setRoomMessages([
-      { id: `rm_new_${Date.now()}`, sender: user.name.split(" ")[0], text: `started ${title} (${language})`, isSystem: true },
+      {
+        id: `rm_new_${Date.now()}`,
+        sender: (user.name || "Host").split(" ")[0],
+        text: `started ${title} (${language}, ${seatCount} seats)`,
+        isSystem: true,
+      },
     ]);
     void createPartyRoomInFirestore(newRoom).catch(() => {});
     setScreen(type === "Audio Room" ? "voice-room" : "go-live");
-    showToast(`Party room "${title}" created!`);
+    showToast(`Party room "${title}" created (${seatCount} seats)!`);
   };
 
   const handleOpenChatWithHost = (host: HostItem) => {
@@ -328,27 +504,33 @@ export default function App() {
   const handleSendRoomMessage = (text: string) => {
     setRoomMessages((prev) => [
       ...prev.slice(-24),
-      { id: `rm_${Date.now()}`, sender: user.name.split(" ")[0], text },
+      {
+        id: `rm_${Date.now()}`,
+        sender: (user.name || "Guest").split(" ")[0],
+        text,
+        bubbleId: user.equippedBubbleId,
+      },
     ]);
   };
 
   const handleSendGift = (gift: GiftItem) => {
     if (!giftTarget) return;
-    if (user.coins < gift.price) {
+    const cost = gift.coinPrice ?? gift.price;
+    if (user.coins < cost) {
       showToast("Not enough coins. Opening Coins Store.");
       setGiftTarget(null);
       setScreen("coins-store");
       return;
     }
 
-    const nextCoins = user.coins - gift.price;
+    const nextCoins = user.coins - cost;
     updateUser({ coins: nextCoins });
     void updateUserBalanceInFirestore(user.uid, nextCoins, user.beans).catch(() => {});
 
     addTransaction({
       type: "gift_sent",
       title: `${gift.name} to ${giftTarget.name}`,
-      amountLabel: `-${gift.price.toLocaleString()} coins`,
+      amountLabel: `-${cost.toLocaleString()} coins`,
       status: "Completed",
     });
 
@@ -391,19 +573,83 @@ export default function App() {
       );
     }
 
+    if (giftPkSide) {
+      setPkScores((prev) => ({
+        ...prev,
+        [giftPkSide]: prev[giftPkSide] + cost,
+      }));
+    }
+
     const burstId = Date.now();
     setGiftBurst({
       id: burstId,
-      senderName: user.name.split(" ")[0],
+      senderName: (user.name || "You").split(" ")[0],
       recipientName: giftTarget.name,
       gift,
+      pkSide: giftPkSide,
     });
+    const maxDurationMs = gift.videoUrl ? 15000 : 2900;
     window.setTimeout(() => {
       setGiftBurst((prev) => (prev?.id === burstId ? null : prev));
-    }, 2600);
+    }, maxDurationMs);
 
+    const sideLabel = giftPkSide ? ` (${giftPkSide === "pink" ? "Pink" : "Blue"} +${cost})` : "";
     setGiftTarget(null);
-    showToast(`Sent ${gift.emoji} ${gift.name} to ${giftTarget.name}`);
+    setGiftPkSide(undefined);
+    showToast(`Sent ${gift.emoji} ${gift.name} to ${giftTarget.name}${sideLabel}`);
+  };
+
+  const handleBuyStoreItem = (item: StoreItem) => {
+    const owned = new Set(user.ownedItemIds || []);
+    if (owned.has(item.id)) {
+      handleEquipStoreItem(item);
+      return;
+    }
+    if (user.coins < item.price) {
+      showToast("Not enough coins. Opening Coins Store.");
+      setScreen("coins-store");
+      return;
+    }
+    const nextCoins = user.coins - item.price;
+    const nextOwned = [...Array.from(owned), item.id];
+    const equipUpdates: Partial<UserProfile> =
+      item.category === "frame"
+        ? { equippedFrameId: item.id }
+        : item.category === "bubble"
+        ? { equippedBubbleId: item.id }
+        : { equippedEntryId: item.id };
+
+    updateUser({
+      coins: nextCoins,
+      ownedItemIds: nextOwned,
+      ...equipUpdates,
+    });
+    void updateUserBalanceInFirestore(user.uid, nextCoins, user.beans).catch(() => {});
+    addTransaction({
+      type: "gift_sent",
+      title: `Store: ${item.name}`,
+      amountLabel: `-${item.price.toLocaleString()} coins`,
+      status: "Completed",
+    });
+    showToast(`Purchased & equipped ${item.name}!`);
+  };
+
+  const handleEquipStoreItem = (item: StoreItem) => {
+    if (item.category === "frame") {
+      const next = user.equippedFrameId === item.id ? undefined : item.id;
+      updateUser({ equippedFrameId: next });
+      showToast(next ? `Equipped ${item.name}` : `Unequipped ${item.name}`);
+      return;
+    }
+    if (item.category === "bubble") {
+      const next = user.equippedBubbleId === item.id ? undefined : item.id;
+      updateUser({ equippedBubbleId: next });
+      showToast(next ? `Equipped ${item.name}` : `Unequipped ${item.name}`);
+      return;
+    }
+    const next = user.equippedEntryId === item.id ? undefined : item.id;
+    updateUser({ equippedEntryId: next });
+    showToast(next ? `Equipped ${item.name}` : `Unequipped ${item.name}`);
   };
 
   const handleBuyCoins = (coins: number, bonus: number, priceUsd: string) => {
@@ -487,6 +733,67 @@ export default function App() {
     showToast(`Created ${name}`);
   };
 
+  const handleSeedFirestore = async () => {
+    try {
+      const res = await seedAllFirestoreCollections({
+        user,
+        hosts,
+        agencies,
+        coinSellers,
+        gifts,
+        coinPackages,
+        transactions,
+        banners,
+        reports,
+      });
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not seed Firestore");
+    }
+  };
+
+  // Mandatory Google Sign-In Gate — First screen of the app
+  if (!authReady) {
+    return (
+      <div className="min-h-[100dvh] w-full flex items-center justify-center bg-[radial-gradient(circle_at_15%_10%,#7B1FA2_0%,#2E0A5E_45%,#120326_100%)] text-white">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-16 h-16 rounded-[20px] overflow-hidden shadow-[0_12px_36px_rgba(255,46,147,0.45)] border border-pink-300/35">
+            <img
+              src="/assets/aistudio/NEXO_Live______67c03e9d.webp"
+              alt="NEXO Live"
+              className="w-full h-full object-cover scale-[1.18]"
+            />
+          </div>
+          <div className="text-xs font-semibold text-pink-200/85">Loading NEXO Live...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUid) {
+    return (
+      <div className="min-h-[100dvh] w-full flex items-center justify-center bg-[radial-gradient(circle_at_15%_10%,#7B1FA2_0%,#2E0A5E_45%,#120326_100%)] md:p-5 overflow-hidden">
+        <main className="relative w-full h-[100dvh] md:w-[404px] md:h-[min(856px,94dvh)] md:rounded-[38px] md:border md:border-white/22 md:shadow-[0_32px_95px_rgba(255,46,147,0.28)] overflow-hidden bg-[#3B127E] shrink-0">
+          <GoogleLoginScreen
+            onSuccess={(profile) => {
+              setUser((prev) => ({
+                ...prev,
+                ...profile,
+              }));
+              if (profile.uid) setAuthUid(profile.uid);
+            }}
+            onToast={showToast}
+          />
+          {toast && (
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[11px] font-semibold text-white whitespace-nowrap shadow-xl pointer-events-none">
+              {toast}
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
+
   // Full-screen Web Admin Panel route
   if (screen === "admin") {
     return (
@@ -497,16 +804,47 @@ export default function App() {
           agencies={agencies}
           coinSellers={coinSellers}
           gifts={gifts}
+          giftsError={giftsError}
           coinPackages={coinPackages}
           transactions={transactions}
           banners={banners}
           reports={reports}
           onClose={() => setScreen("profile")}
           onAddGift={(gift) => {
-            const local: GiftItem = { id: `gift_${Date.now()}`, ...gift };
-            setGifts((prev) => [local, ...prev]);
-            void createGiftInFirestore(gift).catch(() => {});
-            showToast(`Added gift ${gift.name}`);
+            void createGiftInFirestore(gift)
+              .then(() => {
+                showToast(`Published gift "${gift.name}" live to Firestore!`);
+              })
+              .catch((err) => {
+                showToast(
+                  err instanceof Error && err.message.toLowerCase().includes("permission")
+                    ? "Permission denied — publish firestore.rules in Firebase Console"
+                    : "Failed to save gift to Firestore"
+                );
+              });
+          }}
+          onToggleGiftActive={(giftId, active) => {
+            void updateGiftInFirestore(giftId, { active })
+              .then(() => showToast(active ? "Gift set Active" : "Gift hidden"))
+              .catch(() => showToast("Could not update gift (check Firestore rules)"));
+          }}
+          onDeleteGift={(giftId) => {
+            void deleteGiftInFirestore(giftId)
+              .then(() => showToast("Gift deleted from Firestore"))
+              .catch(() => showToast("Could not delete gift (check Firestore rules)"));
+          }}
+          onTestGift={(gift) => {
+            const burstId = Date.now();
+            setGiftBurst({
+              id: burstId,
+              senderName: (user.name || "Admin").split(" ")[0],
+              recipientName: "Test Preview",
+              gift,
+            });
+            const maxDurationMs = gift.videoUrl ? 15000 : 2900;
+            window.setTimeout(() => {
+              setGiftBurst((prev) => (prev?.id === burstId ? null : prev));
+            }, maxDurationMs);
           }}
           onAddCoinPackage={(pkg) => {
             const local: CoinPackage = { id: `pkg_${Date.now()}`, ...pkg };
@@ -545,10 +883,19 @@ export default function App() {
           onAddBonusCoins={(amount) => {
             updateUser({ coins: user.coins + amount });
           }}
+          onSeedFirestore={handleSeedFirestore}
           onToast={showToast}
         />
+        {giftBurst && (
+          <div className="fixed inset-0 z-[75]">
+            <FullScreenGiftOverlay
+              burst={giftBurst}
+              onFinish={() => setGiftBurst(null)}
+            />
+          </div>
+        )}
         {toast && (
-          <div className="fixed top-5 right-5 z-[60] px-4 py-2 rounded-full bg-black/80 border border-pink-400/50 text-xs font-semibold text-white shadow-xl">
+          <div className="fixed top-5 right-5 z-[80] px-4 py-2 rounded-full bg-black/80 border border-pink-400/50 text-xs font-semibold text-white shadow-xl">
             {toast}
           </div>
         )}
@@ -561,15 +908,25 @@ export default function App() {
     screen !== "chat" &&
     screen !== "signup" &&
     screen !== "go-live" &&
-    screen !== "video-call";
+    screen !== "video-call" &&
+    screen !== "settings";
 
   return (
     <div className="min-h-[100dvh] w-full flex items-center justify-center bg-[radial-gradient(circle_at_15%_10%,#7B1FA2_0%,#2E0A5E_45%,#120326_100%)] md:p-5 overflow-hidden">
       {/* Optional Desktop Side Screen Navigator (never affects mobile UI) */}
       <aside className="hidden xl:flex flex-col w-[220px] mr-8 h-[min(860px,92dvh)] rounded-[28px] bg-white/6 backdrop-blur-md border border-white/12 p-4 shrink-0">
-        <div className="mb-3">
-          <div className="text-lg font-extrabold text-white tracking-tight">NEXO Live</div>
-          <div className="text-[11px] text-pink-200/75">All Screens &amp; Flows</div>
+        <div className="mb-3 flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl overflow-hidden border border-pink-300/35 shadow-md shrink-0">
+            <img
+              src="/assets/aistudio/NEXO_Live______67c03e9d.webp"
+              alt="NEXO Live"
+              className="w-full h-full object-cover scale-[1.18]"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="text-base font-extrabold text-white tracking-tight leading-tight">NEXO Live</div>
+            <div className="text-[10px] text-pink-200/75">All Screens &amp; Flows</div>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto no-scrollbar space-y-1">
           {QUICK_NAV_ITEMS.map((item) => {
@@ -589,22 +946,6 @@ export default function App() {
             );
           })}
         </div>
-        <div className="mt-3 space-y-2">
-          <button
-            onClick={() => setScreen("admin")}
-            className="w-full h-9 rounded-xl nexo-pink-btn text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Open Admin Panel
-          </button>
-          <button
-            onClick={() => setSetupOpen(true)}
-            className="w-full h-9 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-pink-300" />
-            Setup Guide
-          </button>
-        </div>
       </aside>
 
       {/* Main Mobile App Frame (100% pure NEXO Live design) */}
@@ -621,7 +962,7 @@ export default function App() {
               setScreen(host.roomType === "Audio Room" ? "voice-room" : "video-call");
             }}
             onNavigate={setScreen}
-            onCreatePartyRoom={handleCreatePartyRoom}
+            onOpenBroadcastSheet={() => setBroadcastSheetOpen(true)}
             onOpenNotifications={() => showToast("You have 2 new live invites")}
           />
         ) : null}
@@ -660,13 +1001,17 @@ export default function App() {
 
         {screen === "voice-room" && (
           <VoiceRoomScreen
-            host={activeHost}
+            host={currentHost}
             currentUser={user}
             roomMessages={roomMessages}
             initialLanguage={activeRoomLang}
+            seatCount={activeHost?.seatCount || activeSeatCount}
             onSendRoomMessage={handleSendRoomMessage}
             onClose={() => setScreen("rooms")}
-            onOpenGift={(host) => setGiftTarget(host)}
+            onOpenGift={(host) => {
+              setGiftPkSide(undefined);
+              setGiftTarget(host);
+            }}
             onToast={showToast}
           />
         )}
@@ -686,13 +1031,13 @@ export default function App() {
             onSendMessage={handleSendMessage}
             onStartVideoCall={() => {
               const matched =
-                hosts.find((h) => h.name === activeThread.participantName) || hosts[0];
+                hosts.find((h) => h.name === activeThread?.participantName) || currentHost;
               setActiveHost(matched);
               setScreen("video-call");
             }}
             onOpenGift={() => {
               const matched =
-                hosts.find((h) => h.name === activeThread.participantName) || hosts[0];
+                hosts.find((h) => h.name === activeThread?.participantName) || currentHost;
               setGiftTarget(matched);
             }}
           />
@@ -713,13 +1058,68 @@ export default function App() {
         {(screen === "go-live" || screen === "video-call") && (
           <LiveBroadcastScreen
             mode={screen}
-            host={activeHost}
+            host={currentHost}
             currentUser={user}
             messages={roomMessages}
+            pkScores={pkScores}
+            onResetPkScores={() => setPkScores({ pink: 0, blue: 0 })}
             onSendMessage={handleSendRoomMessage}
-            onOpenGift={(host) => setGiftTarget(host)}
+            onOpenGift={(host, pkSide) => {
+              setGiftPkSide(pkSide);
+              setGiftTarget(host);
+            }}
+            onLiveStatusChange={(isLive, roomName) => {
+              if (!user.uid) return;
+              const liveDoc: HostItem = {
+                ...selfHostFallback,
+                id: `live_${user.uid}`,
+                channelName: roomName,
+                isOnline: true,
+              };
+              if (isLive) {
+                setHosts((prev) => {
+                  const rest = prev.filter((h) => h.id !== liveDoc.id);
+                  return [liveDoc, ...rest];
+                });
+                void createPartyRoomInFirestore(liveDoc).catch(() => {});
+              } else {
+                setHosts((prev) => prev.filter((h) => h.id !== liveDoc.id));
+                void deleteRoomInFirestore(liveDoc.id).catch(() => {});
+              }
+            }}
             onClose={() => setScreen(screen === "go-live" ? "home" : "realmatch")}
             onToast={showToast}
+          />
+        )}
+
+        {screen === "settings" && (
+          <SettingsScreen
+            user={user}
+            settings={settings}
+            onUpdateSettings={setSettings}
+            onChangeRoomLanguage={setActiveRoomLang}
+            onClearCache={handleClearCache}
+            onNavigate={setScreen}
+            onLogout={handleLogout}
+            onDeleteAccount={handleDeleteAccount}
+            onToast={showToast}
+          />
+        )}
+
+        {screen === "store" && (
+          <StoreScreen
+            user={user}
+            onNavigate={setScreen}
+            onBuyItem={handleBuyStoreItem}
+            onEquipItem={handleEquipStoreItem}
+          />
+        )}
+
+        {screen === "backpack" && (
+          <BackpackScreen
+            user={user}
+            onNavigate={setScreen}
+            onEquipItem={handleEquipStoreItem}
           />
         )}
 
@@ -736,6 +1136,7 @@ export default function App() {
             screen={screen}
             user={user}
             gifts={gifts}
+            giftsError={giftsError}
             coinPackages={coinPackages}
             agencies={agencies}
             coinSellers={coinSellers}
@@ -747,7 +1148,6 @@ export default function App() {
             onWithdraw={handleWithdraw}
             onJoinAgency={handleJoinAgency}
             onCreateAgency={handleCreateAgency}
-            onOpenSetup={() => setSetupOpen(true)}
             onToast={showToast}
           />
         )}
@@ -757,36 +1157,70 @@ export default function App() {
           <BottomNav
             currentScreen={screen}
             onNavigate={setScreen}
+            onOpenBroadcastSheet={() => setBroadcastSheetOpen(true)}
             unreadCount={unreadCount}
           />
         )}
 
-        {/* Gift Tray Sheet */}
+        {/* Shared Broadcast & Rooms Bottom Sheet (Center Camera + Home Mic button) */}
+        <BroadcastSheet
+          open={broadcastSheetOpen}
+          liveCount={hosts.length}
+          onClose={() => setBroadcastSheetOpen(false)}
+          onGoLive={() => setScreen("go-live")}
+          onCreatePartyRoom={handleCreatePartyRoom}
+          onJoinAsGuest={() => {
+            setScreen("rooms");
+            showToast(
+              hosts.length > 0
+                ? "Pick a room and tap Request Guest Seat"
+                : "No live rooms yet — start one or wait for a host"
+            );
+          }}
+        />
+
+        {/* Gift Tray Sheet (live Firestore active gifts only, zero demo gifts) */}
         <GiftSheet
           open={Boolean(giftTarget)}
-          recipientName={giftTarget?.name || activeHost.name}
+          recipientName={
+            giftPkSide
+              ? `${giftPkSide === "pink" ? "Pink Team" : "Blue Team"} (${giftTarget?.name || currentHost.name})`
+              : giftTarget?.name || currentHost.name
+          }
           userCoins={user.coins}
           gifts={gifts}
-          onClose={() => setGiftTarget(null)}
+          giftsError={giftsError}
+          onClose={() => {
+            setGiftTarget(null);
+            setGiftPkSide(undefined);
+          }}
           onSendGift={handleSendGift}
           onOpenStore={() => setScreen("coins-store")}
         />
 
-        {/* Animated Floating Gift Burst */}
+        {/* Full-Screen Animated / Video Gift Overlay */}
         {giftBurst && (
-          <div
-            key={giftBurst.id}
-            className="animate-nexo-gift pointer-events-none absolute inset-x-0 top-1/3 z-50 flex flex-col items-center justify-center"
-          >
-            <div className="px-5 py-3 rounded-3xl bg-gradient-to-r from-[#FF2E93]/90 to-[#7B2CBF]/90 border border-white/35 shadow-2xl flex items-center gap-3">
-              <span className="text-4xl">{giftBurst.gift.emoji}</span>
-              <div>
-                <div className="text-xs font-extrabold text-white">
-                  {giftBurst.senderName} sent {giftBurst.gift.name}
-                </div>
-                <div className="text-[10px] text-pink-100">to {giftBurst.recipientName}</div>
-              </div>
+          <FullScreenGiftOverlay
+            burst={giftBurst}
+            onFinish={() => setGiftBurst(null)}
+          />
+        )}
+
+        {/* Visible Firestore error message banner on screen */}
+        {giftsError && !giftsErrorDismissed && !giftTarget && screen !== "gifts" && (
+          <div className="absolute top-3 inset-x-3 z-[60] rounded-2xl bg-[#3B0D2C]/95 backdrop-blur-md border border-rose-400/60 px-3 py-2 shadow-xl flex items-start gap-2 text-[11px] text-rose-100">
+            <div className="flex-1 min-w-0 break-words">
+              <span className="font-bold text-white">Firestore gifts error: </span>
+              {giftsError}
             </div>
+            <button
+              type="button"
+              onClick={() => setGiftsErrorDismissed(true)}
+              aria-label="Dismiss Firestore error"
+              className="text-rose-200 hover:text-white font-bold px-1 shrink-0 cursor-pointer"
+            >
+              ×
+            </button>
           </div>
         )}
 
@@ -797,12 +1231,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      <SetupGuideModal
-        open={setupOpen}
-        onClose={() => setSetupOpen(false)}
-        onToast={showToast}
-      />
     </div>
   );
 }

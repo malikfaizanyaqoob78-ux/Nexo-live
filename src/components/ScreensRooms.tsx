@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Search,
   Bell,
@@ -13,21 +13,36 @@ import {
   Volume2,
   Music,
   Crown,
-  Sparkles,
+  AlertTriangle,
+  RotateCcw,
+  UserPlus,
+  Check,
+  Heart,
 } from "lucide-react";
-import { INITIAL_VOICE_SEATS } from "../data/seedData";
-import { agoraManager } from "../services/agoraService";
+import { makeVoiceSeats } from "../data/seedData";
+import { livekitManager, type LiveKitRole } from "../services/livekitService";
 import type {
   AppScreen,
   BannerItem,
+  GuestRequest,
   HostItem,
   RoomChatMessage,
   RoomLanguage,
   RoomSeat,
+  RoomSeatCount,
   RoomTab,
   UserProfile,
 } from "../types/app";
 import { CountryFlag, HostPortrait, PopularEventsBanner } from "./AvatarArt";
+import {
+  FlyingHeartsLayer,
+  GrandEntryOverlay,
+  createHeartBurst,
+  getBubbleClass,
+  getFrameClass,
+  getStoreItem,
+  type FloatingHeart,
+} from "./LiveEffects";
 
 const ROOM_TABS: RoomTab[] = ["Hot", "Video", "Voice"];
 
@@ -98,7 +113,9 @@ export function PopularRoomsScreen({
           <PopularEventsBanner
             title={banner?.title || "POPULAR EVENTS"}
             subtitle={banner?.subtitle}
-            onClick={() => onJoinVoiceRoom(hosts[0])}
+            onClick={() => {
+              if (hosts[0]) onJoinVoiceRoom(hosts[0]);
+            }}
           />
         )}
 
@@ -143,9 +160,16 @@ export function PopularRoomsScreen({
                 </div>
                 <p className="text-[11px] text-white/78 truncate mb-2">{host.subtitle}</p>
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[10px] font-extrabold text-[#301053] tabular-nums">
-                    Lv.{host.level}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[10px] font-extrabold text-[#301053] tabular-nums">
+                      Lv.{host.level}
+                    </span>
+                    {host.seatCount && (
+                      <span className="px-2 py-0.5 rounded-full bg-white/15 text-[9px] font-bold text-pink-100 tabular-nums">
+                        {host.seatCount} seats
+                      </span>
+                    )}
+                  </div>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-white/85 tabular-nums">
                     <Users className="w-3 h-3 text-pink-200" />
                     {host.viewers}
@@ -154,6 +178,15 @@ export function PopularRoomsScreen({
               </div>
             </button>
           ))}
+          {filtered.length === 0 && (
+            <div className="nexo-card-glass rounded-3xl px-5 py-12 text-center">
+              <Users className="w-8 h-8 text-pink-300 mx-auto mb-2" />
+              <div className="text-[14px] font-extrabold text-white">No one is live yet</div>
+              <p className="text-[11px] text-white/65 mt-1">
+                No active party rooms right now. Create one from Home!
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -165,6 +198,7 @@ interface VoiceRoomScreenProps {
   currentUser: UserProfile;
   roomMessages: RoomChatMessage[];
   initialLanguage?: RoomLanguage;
+  seatCount?: RoomSeatCount;
   onSendRoomMessage: (text: string) => void;
   onClose: () => void;
   onOpenGift: (host: HostItem) => void;
@@ -185,108 +219,252 @@ export function VoiceRoomScreen({
   currentUser,
   roomMessages,
   initialLanguage = "Urdu",
+  seatCount,
   onSendRoomMessage,
   onClose,
   onOpenGift,
   onToast,
 }: VoiceRoomScreenProps) {
-  const [seats, setSeats] = useState<RoomSeat[]>(INITIAL_VOICE_SEATS);
+  const effectiveSeatCount: RoomSeatCount = seatCount || host.seatCount || 8;
+  const audioContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastTapRef = useRef<number>(0);
+
+  const [seats, setSeats] = useState<RoomSeat[]>(() => makeVoiceSeats(effectiveSeatCount));
   const [vipSeat, setVipSeat] = useState<RoomSeat>({
     seatNumber: 99,
-    userName: "Tariq VIP",
-    isOccupied: true,
+    userName: "VIP Seat",
+    isOccupied: false,
     isMuted: false,
-    isSpeaking: true,
+    isSpeaking: false,
     isVip: true,
-    portrait: INITIAL_VOICE_SEATS[0].portrait,
   });
+  const [guestRequests, setGuestRequests] = useState<GuestRequest[]>([]);
+  const [showRequestsSheet, setShowRequestsSheet] = useState(false);
+  const [hearts, setHearts] = useState<FloatingHeart[]>([]);
+  const [showGrandEntry, setShowGrandEntry] = useState(true);
+
   const [micMuted, setMicMuted] = useState(false);
   const [chatText, setChatText] = useState("");
   const [showSeatGrid, setShowSeatGrid] = useState(true);
   const [showEmojis, setShowEmojis] = useState(false);
   const [language, setLanguage] = useState<RoomLanguage>(initialLanguage);
-  const [agoraModeLabel, setAgoraModeLabel] = useState("Voice Live");
-  const [entryBannerText, setEntryBannerText] = useState(
-    `${currentUser.name} entered the room`
-  );
+  const [liveStatusLabel, setLiveStatusLabel] = useState("Connecting...");
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    setSeats(makeVoiceSeats(effectiveSeatCount));
+  }, [effectiveSeatCount]);
+
+  const firstName = (currentUser.name || "Guest").split(" ")[0];
+  const isOnSeat =
+    vipSeat.userName === firstName || seats.some((s) => s.userName === firstName);
+  const isHostOwner = host.id.startsWith("self_") || host.id.startsWith("room_") || host.name === currentUser.name;
+  const voiceRole: LiveKitRole = isHostOwner ? "host" : isOnSeat ? "guest" : "viewer";
+  const entryItem = getStoreItem(currentUser.equippedEntryId);
 
   useEffect(() => {
     let active = true;
-    agoraManager
-      .joinChannel({
-        channel: host.channelName,
-        role: "audience",
+    setLiveError(null);
+    setLiveStatusLabel("Connecting...");
+
+    const identity = currentUser.uid || `guest_${Math.floor(100000 + Math.random() * 899999)}`;
+
+    livekitManager
+      .joinRoom({
+        roomName: host.channelName || `voice_${host.id}`,
+        identity,
+        name: currentUser.name || "Guest",
+        role: voiceRole,
         enableVideo: false,
+        audioContainer: audioContainerRef.current,
+        onMediaWarning: (msg) => {
+          if (!active) return;
+          setLiveError(msg);
+        },
+        onDisconnected: () => {
+          if (!active) return;
+          setLiveStatusLabel("Disconnected");
+        },
       })
-      .then((res) => {
+      .then(() => {
         if (!active) return;
-        setAgoraModeLabel(res.mode === "agora" ? "Agora Audio" : "Voice Live");
+        setLiveStatusLabel("Live started");
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("cancelled") || msg.includes("superseded")) return;
+        setLiveStatusLabel("Not connected");
+        setLiveError(msg);
+        onToast("Voice room could not connect");
+      });
 
     return () => {
       active = false;
-      void agoraManager.leaveChannel();
+      void livekitManager.leaveRoom();
     };
-  }, [host.channelName]);
+  }, [host.channelName, host.id, voiceRole, currentUser.uid, currentUser.name, retryCount]);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => setEntryBannerText(""), 4200);
-    return () => window.clearTimeout(t);
-  }, [entryBannerText]);
+  const spawnHearts = (xPercent = 50, count = 5) => {
+    const burst = createHeartBurst(count, xPercent);
+    setHearts((prev) => [...prev.slice(-24), ...burst]);
+    const ids = new Set(burst.map((h) => h.id));
+    window.setTimeout(() => {
+      setHearts((prev) => prev.filter((h) => !ids.has(h.id)));
+    }, 1500);
+  };
+
+  const handleRoomDoubleTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 320) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const xPercent = ((e.clientX - rect.left) / rect.width) * 100;
+      spawnHearts(xPercent, 6);
+    }
+    lastTapRef.current = now;
+  };
 
   const toggleMic = async () => {
     const next = !micMuted;
     setMicMuted(next);
-    await agoraManager.setMicMuted(next);
+    await livekitManager.setMicMuted(next);
     onToast(next ? "Microphone muted" : "Microphone live");
   };
 
   const handleLanguageChange = (lang: RoomLanguage) => {
     setLanguage(lang);
     onSendRoomMessage(LANGUAGE_GREETINGS[lang]);
-    setEntryBannerText(`${lang} mode active`);
     onToast(`Room language: ${lang}`);
+  };
+
+  const occupySeat = (seatNum: number) => {
+    setSeats((prev) =>
+      prev.map((seat) =>
+        seat.seatNumber === seatNum
+          ? {
+              ...seat,
+              userName: firstName,
+              isOccupied: true,
+              isMuted: micMuted,
+              isSpeaking: !micMuted,
+              frameId: currentUser.equippedFrameId,
+              portrait: currentUser.portrait,
+              avatarUrl: currentUser.photo || currentUser.avatarUrl,
+            }
+          : seat
+      )
+    );
   };
 
   const toggleVipSeat = () => {
     setVipSeat((prev) => {
-      if (prev.userName === currentUser.name) {
+      if (prev.userName === firstName) {
         onToast("Left VIP seat");
-        return { ...prev, userName: "VIP Seat", isOccupied: false, isSpeaking: false, portrait: undefined };
+        return {
+          ...prev,
+          userName: "VIP Seat",
+          isOccupied: false,
+          isSpeaking: false,
+          frameId: undefined,
+          portrait: undefined,
+          avatarUrl: undefined,
+        };
       }
-      setEntryBannerText(`👑 ${currentUser.name} took the VIP Seat`);
-      onToast("Joined VIP Seat");
+      setShowGrandEntry(true);
+      onToast("Joined VIP Seat (mic enabled)");
       return {
         ...prev,
-        userName: currentUser.name.split(" ")[0],
+        userName: firstName,
         isOccupied: true,
         isMuted: micMuted,
         isSpeaking: !micMuted,
+        frameId: currentUser.equippedFrameId,
         portrait: currentUser.portrait,
+        avatarUrl: currentUser.photo || currentUser.avatarUrl,
       };
     });
   };
 
-  const toggleSeatJoin = (seatNum: number) => {
-    setSeats((prev) =>
-      prev.map((seat) => {
-        if (seat.seatNumber !== seatNum) return seat;
-        if (seat.userName === currentUser.name.split(" ")[0]) {
-          onToast(`Left seat ${seatNum}`);
-          return { ...seat, userName: "Empty", isOccupied: false, isSpeaking: false, portrait: undefined };
-        }
-        onToast(`Joined guest seat ${seatNum}`);
-        return {
-          ...seat,
-          userName: currentUser.name.split(" ")[0],
-          isOccupied: true,
-          isMuted: micMuted,
-          isSpeaking: !micMuted,
-          portrait: currentUser.portrait,
-        };
-      })
+  const handleRequestSeat = (preferredSeat?: number) => {
+    const req: GuestRequest = {
+      id: `rreq_${Date.now()}`,
+      userId: currentUser.uid || "self",
+      userName: currentUser.name || "Guest",
+      wantsVideo: false,
+      preferredSeat,
+      portrait: currentUser.portrait,
+      avatarUrl: currentUser.photo || currentUser.avatarUrl,
+      timestamp: Date.now(),
+    };
+    setGuestRequests((prev) => [...prev.filter((r) => r.userId !== req.userId), req]);
+    onToast(
+      preferredSeat
+        ? `Requested Seat ${preferredSeat} — host can accept`
+        : "Requested guest seat — host can accept"
     );
+  };
+
+  const toggleSeatJoin = (seatNum: number) => {
+    const seat = seats.find((s) => s.seatNumber === seatNum);
+    if (!seat) return;
+    if (seat.userName === firstName) {
+      setSeats((prev) =>
+        prev.map((s) =>
+          s.seatNumber === seatNum
+            ? {
+                ...s,
+                userName: "Empty",
+                isOccupied: false,
+                isSpeaking: false,
+                frameId: undefined,
+                portrait: undefined,
+                avatarUrl: undefined,
+              }
+            : s
+        )
+      );
+      onToast(`Left seat ${seatNum}`);
+      return;
+    }
+    if (!isHostOwner && !seat.isOccupied) {
+      handleRequestSeat(seatNum);
+      return;
+    }
+    occupySeat(seatNum);
+    onToast(`Joined seat ${seatNum} (mic enabled)`);
+  };
+
+  const handleAcceptGuest = (req: GuestRequest) => {
+    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
+    const target =
+      (req.preferredSeat && seats.find((s) => s.seatNumber === req.preferredSeat && !s.isOccupied)?.seatNumber) ||
+      seats.find((s) => !s.isOccupied)?.seatNumber ||
+      1;
+    setSeats((prev) =>
+      prev.map((s) =>
+        s.seatNumber === target
+          ? {
+              ...s,
+              userName: req.userName.split(" ")[0],
+              isOccupied: true,
+              isMuted: false,
+              isSpeaking: true,
+              frameId: currentUser.equippedFrameId,
+              portrait: req.portrait || currentUser.portrait,
+              avatarUrl: req.avatarUrl,
+            }
+          : s
+      )
+    );
+    setShowRequestsSheet(false);
+    onSendRoomMessage(`accepted ${req.userName} on Seat ${target}!`);
+    onToast(`${req.userName} is now live on Seat ${target}`);
+  };
+
+  const handleDeclineGuest = (req: GuestRequest) => {
+    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
+    onToast(`Declined ${req.userName}'s seat request`);
   };
 
   const handleSend = (e: React.FormEvent) => {
@@ -296,34 +474,80 @@ export function VoiceRoomScreen({
     setChatText("");
   };
 
+  const seatGridClass =
+    effectiveSeatCount === 4
+      ? "grid-cols-2 gap-x-6 gap-y-3 max-w-[260px] mx-auto"
+      : effectiveSeatCount === 6
+      ? "grid-cols-3 gap-x-3 gap-y-2.5 max-w-[330px] mx-auto"
+      : effectiveSeatCount === 16
+      ? "grid-cols-4 gap-x-2 gap-y-1.5"
+      : "grid-cols-4 gap-x-2 gap-y-2.5";
+
+  const seatSizeClass =
+    effectiveSeatCount === 16
+      ? "w-[44px] h-[44px]"
+      : effectiveSeatCount === 4
+      ? "w-[60px] h-[60px]"
+      : "w-[52px] h-[52px]";
+
   return (
-    <div className="nexo-bg-room h-full flex flex-col text-white overflow-hidden relative">
+    <div
+      onClick={handleRoomDoubleTap}
+      className="nexo-bg-room h-full flex flex-col text-white overflow-hidden relative"
+    >
+      {/* Hidden container for remote audio playback */}
+      <div ref={audioContainerRef} className="hidden" />
+      <FlyingHeartsLayer hearts={hearts} />
+
       {/* Decorative musical glow icons */}
       <Music className="absolute right-6 bottom-32 w-14 h-14 text-sky-400/20 rotate-12 pointer-events-none" />
       <Music className="absolute left-4 top-28 w-8 h-8 text-pink-400/20 -rotate-12 pointer-events-none" />
 
+      {/* Grand VIP / Guardian / Store Entry Animation */}
+      {showGrandEntry && (
+        <GrandEntryOverlay
+          userName={currentUser.name || "Guest"}
+          entryItem={entryItem}
+          vipTier={currentUser.vipTier}
+          onDone={() => setShowGrandEntry(false)}
+        />
+      )}
+
       {/* Top Room Header */}
-      <header className="px-3.5 pt-3.5 pb-1.5 flex items-center justify-between gap-2 shrink-0 relative z-10">
+      <header className="px-3.5 pt-3.5 pb-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20">
         <div className="flex items-center gap-2 bg-black/35 backdrop-blur-md border border-white/15 rounded-full pl-1.5 pr-3 py-1 min-w-0">
-          <div className="w-8 h-8 rounded-full overflow-hidden border border-pink-400/70 shrink-0">
+          <div className={`w-8 h-8 rounded-full overflow-hidden border border-pink-400/70 shrink-0 ${getFrameClass(isHostOwner ? currentUser.equippedFrameId : undefined)}`}>
             <HostPortrait portrait={host.portrait} avatarUrl={host.avatarUrl} alt={host.name} variant="circle" />
           </div>
           <div className="min-w-0">
             <div className="text-[12px] font-bold text-white truncate">{host.roomTitle}</div>
             <div className="text-[10px] text-pink-200/85 truncate flex items-center gap-1">
               <Volume2 className="w-2.5 h-2.5" />
-              {agoraModeLabel} · {host.viewers}
+              {liveStatusLabel} · {effectiveSeatCount} seats
             </div>
           </div>
         </div>
 
-        {/* Urdu & Saraiki language buttons */}
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowRequestsSheet(true)}
+            aria-label="Seat requests"
+            className="relative w-8 h-8 rounded-full bg-black/38 border border-white/20 flex items-center justify-center text-white cursor-pointer"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-pink-300" />
+            {guestRequests.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FF2E93] text-[9px] font-black flex items-center justify-center">
+                {guestRequests.length}
+              </span>
+            )}
+          </button>
+
           {(["Urdu", "Saraiki"] as RoomLanguage[]).map((lang) => (
             <button
               key={lang}
               onClick={() => handleLanguageChange(lang)}
-              className={`px-2.5 py-1 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+              className={`px-2 py-1 rounded-full text-[9px] font-bold border transition-all cursor-pointer ${
                 language === lang
                   ? "nexo-pink-btn border-pink-200/60 text-white"
                   : "bg-black/35 border-white/20 text-white/80 hover:text-white"
@@ -342,13 +566,33 @@ export function VoiceRoomScreen({
         </div>
       </header>
 
+      {/* Live Error Banner in Voice Room */}
+      {liveError && (
+        <div className="mx-3.5 mt-1 mb-1 rounded-2xl bg-[#2A0B4E]/92 backdrop-blur-md border border-rose-400/50 p-2.5 shadow-lg relative z-20 shrink-0">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+            <p className="text-[10px] leading-snug text-white/90 break-words flex-1">
+              {liveError}
+            </p>
+            <button
+              type="button"
+              onClick={() => setRetryCount((c) => c + 1)}
+              className="nexo-pink-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-bold text-white cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Host seat + VIP seat side by side */}
-      <div className="flex items-center justify-center gap-8 pt-1.5 pb-1.5 shrink-0 relative z-10">
+      <div className="flex items-center justify-center gap-8 pt-1.5 pb-1 shrink-0 relative z-10">
         {/* Host Seat */}
         <div className="flex flex-col items-center">
           <div className="relative">
             <span className="animate-speak-ring absolute -inset-1 rounded-full border-2 border-[#FF2E93]/80" />
-            <div className="w-[62px] h-[62px] rounded-full overflow-hidden border-2 border-amber-300 shadow-[0_0_24px_rgba(255,46,147,0.55)]">
+            <div className={`w-[58px] h-[58px] rounded-full overflow-hidden border-2 border-amber-300 shadow-[0_0_24px_rgba(255,46,147,0.55)] ${getFrameClass(isHostOwner ? currentUser.equippedFrameId : undefined)}`}>
               <HostPortrait portrait={host.portrait} avatarUrl={host.avatarUrl} alt={host.name} variant="circle" />
             </div>
             <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#FF2E93] to-amber-400 text-[9px] font-extrabold text-white whitespace-nowrap">
@@ -365,9 +609,9 @@ export function VoiceRoomScreen({
             {vipSeat.isSpeaking && (
               <span className="animate-speak-ring absolute -inset-1 rounded-full border-2 border-amber-300/90" />
             )}
-            <div className="w-[62px] h-[62px] rounded-full overflow-hidden border-2 border-amber-300 bg-gradient-to-br from-amber-500/30 to-pink-600/30 shadow-[0_0_22px_rgba(251,191,36,0.45)] flex items-center justify-center group-active:scale-95 transition-transform">
+            <div className={`w-[58px] h-[58px] rounded-full overflow-hidden border-2 border-amber-300 bg-gradient-to-br from-amber-500/30 to-pink-600/30 shadow-[0_0_22px_rgba(251,191,36,0.45)] flex items-center justify-center group-active:scale-95 transition-transform ${getFrameClass(vipSeat.frameId)}`}>
               {vipSeat.isOccupied && vipSeat.portrait ? (
-                <HostPortrait portrait={vipSeat.portrait} alt={vipSeat.userName} variant="circle" />
+                <HostPortrait portrait={vipSeat.portrait} avatarUrl={vipSeat.avatarUrl} alt={vipSeat.userName} variant="circle" />
               ) : (
                 <Crown className="w-6 h-6 text-amber-300/75" />
               )}
@@ -382,19 +626,9 @@ export function VoiceRoomScreen({
         </button>
       </div>
 
-      {/* Animated Entry Banner */}
-      {entryBannerText && (
-        <div className="px-3.5 pb-1 shrink-0 relative z-10 animate-fade-in">
-          <div className="w-full rounded-full px-3.5 py-1.5 bg-gradient-to-r from-[#FF2E93]/85 via-purple-600/85 to-amber-500/85 border border-amber-200/45 shadow-lg flex items-center gap-2 text-[11px] font-bold text-white">
-            <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
-            <span className="truncate">{entryBannerText}</span>
-          </div>
-        </div>
-      )}
-
-      {/* 8 Circular Guest Seats (2 rows of 4) */}
+      {/* Dynamic Guest Seats Grid (4 / 6 / 8 / 16 seats) */}
       {showSeatGrid && (
-        <div className="px-3 py-1.5 grid grid-cols-4 gap-x-2 gap-y-2.5 shrink-0 relative z-10">
+        <div className={`px-3 py-1.5 grid shrink-0 relative z-10 w-full ${seatGridClass}`}>
           {seats.map((seat) => (
             <button
               key={seat.seatNumber}
@@ -406,16 +640,21 @@ export function VoiceRoomScreen({
                   <span className="animate-speak-ring absolute -inset-[3px] rounded-full border border-sky-400/90" />
                 )}
                 <div
-                  className={`w-[54px] h-[54px] rounded-full overflow-hidden border-2 transition-transform group-active:scale-95 flex items-center justify-center ${
+                  className={`${seatSizeClass} rounded-full overflow-hidden border-2 transition-transform group-active:scale-95 flex items-center justify-center ${
                     seat.isOccupied
-                      ? "border-white/45 bg-purple-900/60"
+                      ? `border-white/45 bg-purple-900/60 ${getFrameClass(seat.frameId)}`
                       : "border-dashed border-white/30 bg-white/8"
                   }`}
                 >
                   {seat.isOccupied && seat.portrait ? (
-                    <HostPortrait portrait={seat.portrait} alt={seat.userName} variant="circle" />
+                    <HostPortrait
+                      portrait={seat.portrait}
+                      avatarUrl={seat.avatarUrl}
+                      alt={seat.userName}
+                      variant="circle"
+                    />
                   ) : (
-                    <Mic className="w-5 h-5 text-white/45" />
+                    <Mic className={`${effectiveSeatCount === 16 ? "w-4 h-4" : "w-5 h-5"} text-white/45`} />
                   )}
                 </div>
                 {seat.isMuted && seat.isOccupied && (
@@ -424,8 +663,8 @@ export function VoiceRoomScreen({
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-medium text-white/90 mt-1 truncate max-w-[66px]">
-                {seat.userName}
+              <span className={`${effectiveSeatCount === 16 ? "text-[9px]" : "text-[10px]"} font-medium text-white/90 mt-0.5 truncate max-w-[66px]`}>
+                {seat.isOccupied ? seat.userName : `Seat ${seat.seatNumber}`}
               </span>
             </button>
           ))}
@@ -439,10 +678,10 @@ export function VoiceRoomScreen({
             key={msg.id}
             className={`self-start max-w-[90%] rounded-2xl px-3 py-1.5 text-[12px] leading-snug backdrop-blur-sm ${
               msg.isGift
-                ? "bg-gradient-to-r from-pink-600/75 to-purple-600/75 border border-pink-300/40 text-white font-semibold"
+                ? "bg-gradient-to-r from-pink-600/80 to-purple-600/80 border border-pink-300/45 text-white font-semibold"
                 : msg.isSystem
                 ? "bg-black/28 text-white/90"
-                : "bg-black/38 text-white"
+                : getBubbleClass(msg.bubbleId)
             }`}
           >
             {msg.isSystem ? (
@@ -483,19 +722,19 @@ export function VoiceRoomScreen({
       {/* Bottom Voice Room Control Bar */}
       <form
         onSubmit={handleSend}
-        className="px-3 pt-1.5 pb-4 flex items-center gap-2 shrink-0 relative z-10"
+        className="px-3 pt-1.5 pb-4 flex items-center gap-1.5 shrink-0 relative z-10"
       >
-        <div className="flex-1 h-10 rounded-full bg-white/14 backdrop-blur-md border border-white/20 px-3 flex items-center gap-2">
+        <div className="flex-1 h-10 rounded-full bg-white/14 backdrop-blur-md border border-white/20 px-3 flex items-center gap-2 min-w-0">
           <input
             value={chatText}
             onChange={(e) => setChatText(e.target.value)}
             placeholder="Type..."
-            className="w-full bg-transparent text-xs text-white placeholder:text-white/60 focus:outline-none"
+            className="w-full bg-transparent text-xs text-white placeholder:text-white/60 focus:outline-none min-w-0"
           />
           <button
             type="submit"
             aria-label="Send message"
-            className="text-pink-200 hover:text-white cursor-pointer"
+            className="text-pink-200 hover:text-white cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
           </button>
@@ -503,9 +742,18 @@ export function VoiceRoomScreen({
 
         <button
           type="button"
+          onClick={() => spawnHearts(72, 5)}
+          aria-label="Send hearts"
+          className="w-9 h-9 rounded-full bg-white/14 border border-white/18 flex items-center justify-center text-pink-400 cursor-pointer shrink-0"
+        >
+          <Heart className="w-4 h-4 fill-pink-400" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShowEmojis((v) => !v)}
           aria-label="Open emoji reactions"
-          className="w-10 h-10 rounded-full bg-white/14 border border-white/18 flex items-center justify-center text-white cursor-pointer shrink-0"
+          className="w-9 h-9 rounded-full bg-white/14 border border-white/18 flex items-center justify-center text-white cursor-pointer shrink-0"
         >
           <Smile className="w-4 h-4" />
         </button>
@@ -514,7 +762,7 @@ export function VoiceRoomScreen({
           type="button"
           onClick={toggleMic}
           aria-label="Toggle microphone"
-          className={`w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0 ${
+          className={`w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer shrink-0 ${
             micMuted
               ? "bg-rose-500/40 border-rose-300/60 text-white"
               : "bg-white/14 border-white/18 text-white"
@@ -527,7 +775,7 @@ export function VoiceRoomScreen({
           type="button"
           onClick={() => setShowSeatGrid((v) => !v)}
           aria-label="Toggle guest seats"
-          className="w-10 h-10 rounded-full bg-white/14 border border-white/18 flex items-center justify-center text-white cursor-pointer shrink-0"
+          className="w-9 h-9 rounded-full bg-white/14 border border-white/18 flex items-center justify-center text-white cursor-pointer shrink-0"
         >
           <LayoutGrid className="w-4 h-4" />
         </button>
@@ -536,11 +784,98 @@ export function VoiceRoomScreen({
           type="button"
           onClick={() => onOpenGift(host)}
           aria-label="Send gift"
-          className="nexo-pink-btn w-10 h-10 rounded-full flex items-center justify-center text-white border border-white/30 cursor-pointer shrink-0"
+          className="nexo-pink-btn w-9 h-9 rounded-full flex items-center justify-center text-white border border-white/30 cursor-pointer shrink-0"
         >
           <Gift className="w-4 h-4" />
         </button>
       </form>
+
+      {/* Seat / Guest Requests Bottom Sheet */}
+      {showRequestsSheet && (
+        <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end animate-fade-in">
+          <div className="flex-1" onClick={() => setShowRequestsSheet(false)} />
+          <div className="animate-sheet-in w-full rounded-t-[28px] bg-gradient-to-b from-[#5A189A] via-[#3A1173] to-[#24094E] border-t border-white/25 p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-[15px] font-extrabold text-white">Voice Seat Requests</h3>
+                <p className="text-[10px] text-pink-200/80">
+                  Accept listeners onto a seat to publish mic
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRequestsSheet(false)}
+                className="w-8 h-8 rounded-full bg-white/14 flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!isHostOwner && (
+              <button
+                type="button"
+                onClick={() => handleRequestSeat()}
+                className="nexo-pink-btn w-full h-10 rounded-full text-xs font-extrabold text-white cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Request Mic Seat
+              </button>
+            )}
+
+            {guestRequests.length === 0 ? (
+              <div className="nexo-card-glass rounded-2xl p-6 text-center">
+                <UserPlus className="w-7 h-7 text-pink-300 mx-auto mb-1.5" />
+                <div className="text-xs font-bold text-white">No seat requests yet</div>
+                <p className="text-[10px] text-white/65 mt-1">
+                  Tap an empty seat or &ldquo;Request Mic Seat&rdquo; to request speaking access.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto no-scrollbar">
+                {guestRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="nexo-card-glass rounded-2xl p-3 flex items-center gap-3"
+                  >
+                    <div className="w-10 h-10 rounded-full overflow-hidden border border-pink-300 shrink-0">
+                      <HostPortrait
+                        portrait={req.portrait || currentUser.portrait}
+                        avatarUrl={req.avatarUrl}
+                        alt={req.userName}
+                        variant="circle"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-extrabold text-white truncate">
+                        {req.userName}
+                      </div>
+                      <div className="text-[10px] text-pink-200">
+                        {req.preferredSeat ? `Seat #${req.preferredSeat}` : "Any open seat"} · Mic
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeclineGuest(req)}
+                      className="px-2.5 h-8 rounded-full bg-white/12 text-[10px] font-bold text-white/80 cursor-pointer"
+                    >
+                      Decline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptGuest(req)}
+                      className="nexo-pink-btn px-3 h-8 rounded-full text-[10px] font-extrabold text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" />
+                      Accept
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
