@@ -80,14 +80,18 @@
       "description": "Virtual gift catalog item.",
       "type": "object",
       "properties": {
-        "name": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 80 },
+        "coinPrice": { "type": "number" },
         "price": { "type": "number" },
         "beansValue": { "type": "number" },
-        "category": { "type": "string", "enum": ["Popular", "Luxury", "Romantic", "Party"] },
+        "category": { "type": "string", "maxLength": 48 },
+        "artworkKey": { "type": "string", "maxLength": 64 },
         "emoji": { "type": "string", "maxLength": 16 },
-        "imageUrl": { "type": "string", "maxLength": 512 }
+        "imageUrl": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "active": { "type": "boolean" }
       },
-      "required": ["name", "price", "category"]
+      "required": ["name", "coinPrice", "active"]
     },
     "CoinPackage": {
       "title": "CoinPackage",

@@ -398,8 +398,9 @@ export function AdminPanel({
                           const url = await uploadGiftImage(`gift_${Date.now()}`, file);
                           setNewGiftImageUrl(url);
                           onToast("Image uploaded");
-                        } catch {
-                          onToast("Image upload failed");
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : "Image upload failed";
+                          onToast(msg);
                         } finally {
                           setUploadingGiftImg(false);
                         }
@@ -430,8 +431,9 @@ export function AdminPanel({
                           const url = await uploadGiftVideo(`gift_${Date.now()}`, file);
                           setNewGiftVideoUrl(url);
                           onToast("Gift video uploaded");
-                        } catch {
-                          onToast("Gift video upload failed");
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : "Gift video upload failed";
+                          onToast(msg);
                         } finally {
                           setUploadingGiftVid(false);
                         }

@@ -215,14 +215,22 @@ export default function App() {
           userId: fbUser.uid,
           email: fbUser.email || prev.email,
           name: fbUser.displayName || prev.name,
-          photo: fbUser.photoURL || prev.photo,
-          avatarUrl: fbUser.photoURL || prev.avatarUrl,
+          photo: prev.photo || prev.avatarUrl || fbUser.photoURL || undefined,
+          avatarUrl: prev.avatarUrl || prev.photo || fbUser.photoURL || undefined,
         }));
         void syncAuthenticatedUserDoc(fbUser).then((synced) => {
-          setUser((prev) => ({
-            ...prev,
-            ...synced,
-          }));
+          setUser((prev) => {
+            const keepCustom = prev.photo?.startsWith("data:") || prev.avatarUrl?.startsWith("data:");
+            const chosenDp = keepCustom
+              ? prev.photo || prev.avatarUrl
+              : synced.photo || synced.avatarUrl || prev.photo || prev.avatarUrl;
+            return {
+              ...prev,
+              ...synced,
+              photo: chosenDp,
+              avatarUrl: chosenDp,
+            };
+          });
         });
       }
       setAuthReady(true);
@@ -379,11 +387,24 @@ export default function App() {
   const currentHost = activeHost || hosts[0] || selfHostFallback;
 
   const updateUser = (updates: Partial<UserProfile>) => {
+    const newDp = updates.photo || updates.avatarUrl;
     setUser((prev) => {
       const next = { ...prev, ...updates };
       void saveUserProfileToFirestore(next).catch(() => {});
       return next;
     });
+    if (newDp) {
+      setActiveHost((prev) =>
+        prev && (prev.ownerUid === user.uid || prev.id.startsWith("live_") || prev.id.startsWith("self_"))
+          ? { ...prev, avatarUrl: newDp }
+          : prev
+      );
+      setHosts((prev) =>
+        prev.map((h) =>
+          h.ownerUid === user.uid || h.id === `live_${user.uid}` ? { ...h, avatarUrl: newDp } : h
+        )
+      );
+    }
   };
 
   const addTransaction = (tx: Omit<WalletTransaction, "id" | "date">) => {
@@ -397,14 +418,93 @@ export default function App() {
     void saveTransactionInFirestore(created).catch(() => {});
   };
 
+  const handleCreateGuestRoom = (title: string) => {
+    const ts = Date.now();
+    const newRoom: HostItem = {
+      id: `guest_${ts}`,
+      name: user.name || "Host",
+      age: user.age,
+      country: user.country,
+      countryCode: user.countryCode,
+      level: user.level,
+      viewers: 1,
+      roomType: "Video Room",
+      roomTitle: title,
+      subtitle: "Multi-guest room (1 Host + 8 Guests)",
+      category: "Nearby",
+      channelName: `nexo_guest_${ts}`,
+      isOnline: true,
+      isTrending: true,
+      likes: 0,
+      tags: ["Guest", "Multi-Guest"],
+      totalGiftsReceived: 0,
+      portrait: user.portrait,
+      avatarUrl: user.photo || user.avatarUrl,
+      ownerUid: user.uid,
+    };
+    setHosts((prev) => [newRoom, ...prev]);
+    setActiveHost(newRoom);
+    setRoomMessages([
+      {
+        id: `rm_g_${ts}`,
+        sender: (user.name || "Host").split(" ")[0],
+        text: `opened guest room "${title}"`,
+        isSystem: true,
+      },
+    ]);
+    void createPartyRoomInFirestore(newRoom).catch(() => {});
+    setScreen("guest-live");
+    showToast(`Guest room "${title}" started!`);
+  };
+
+  const handleStartGoLive = (title: string) => {
+    const ts = Date.now();
+    const newRoom: HostItem = {
+      id: `live_${user.uid || ts}`,
+      name: user.name || "Host",
+      age: user.age,
+      country: user.country,
+      countryCode: user.countryCode,
+      level: user.level,
+      viewers: 1,
+      roomType: "Video Room",
+      roomTitle: title,
+      subtitle: "Live broadcast with PK Battle",
+      category: "Nearby",
+      channelName: `nexo_live_${ts}`,
+      isOnline: true,
+      isTrending: true,
+      likes: 0,
+      tags: ["Live", "PK"],
+      totalGiftsReceived: 0,
+      portrait: user.portrait,
+      avatarUrl: user.photo || user.avatarUrl,
+      ownerUid: user.uid,
+    };
+    setHosts((prev) => [newRoom, ...prev.filter((h) => h.id !== newRoom.id)]);
+    setActiveHost(newRoom);
+    setRoomMessages([
+      {
+        id: `rm_l_${ts}`,
+        sender: (user.name || "Host").split(" ")[0],
+        text: `started live broadcast "${title}"`,
+        isSystem: true,
+      },
+    ]);
+    void createPartyRoomInFirestore(newRoom).catch(() => {});
+    setScreen("go-live");
+    showToast(`Go Live "${title}" started!`);
+  };
+
   const handleCreatePartyRoom = (
     title: string,
     language: RoomLanguage,
     type: "Audio Room" | "Video Room",
     seatCount: RoomSeatCount = 8
   ) => {
+    const ts = Date.now();
     const newRoom: HostItem = {
-      id: `room_${Date.now()}`,
+      id: `room_${ts}`,
       name: user.name || "Host",
       age: user.age,
       country: user.country,
@@ -415,7 +515,7 @@ export default function App() {
       roomTitle: title,
       subtitle: `${language} party room · ${seatCount} seats`,
       category: "Nearby",
-      channelName: `nexo_party_${Date.now()}`,
+      channelName: `nexo_party_${ts}`,
       isOnline: true,
       isTrending: true,
       likes: 0,
@@ -424,6 +524,7 @@ export default function App() {
       seatCount,
       portrait: user.portrait,
       avatarUrl: user.photo || user.avatarUrl,
+      ownerUid: user.uid,
     };
     setHosts((prev) => [newRoom, ...prev]);
     setActiveHost(newRoom);
@@ -431,15 +532,26 @@ export default function App() {
     setActiveSeatCount(seatCount);
     setRoomMessages([
       {
-        id: `rm_new_${Date.now()}`,
+        id: `rm_new_${ts}`,
         sender: (user.name || "Host").split(" ")[0],
         text: `started ${title} (${language}, ${seatCount} seats)`,
         isSystem: true,
       },
     ]);
     void createPartyRoomInFirestore(newRoom).catch(() => {});
-    setScreen(type === "Audio Room" ? "voice-room" : "go-live");
+    setScreen("voice-room");
     showToast(`Party room "${title}" created (${seatCount} seats)!`);
+  };
+
+  const handleCloseActiveRoom = (roomId?: string) => {
+    const targetId = roomId || activeHost?.id;
+    if (targetId) {
+      setHosts((prev) => prev.filter((h) => h.id !== targetId));
+      void deleteRoomInFirestore(targetId).catch(() => {});
+    }
+    setActiveHost(null);
+    setScreen("home");
+    showToast("Room ended");
   };
 
   const handleOpenChatWithHost = (host: HostItem) => {
@@ -908,6 +1020,7 @@ export default function App() {
     screen !== "chat" &&
     screen !== "signup" &&
     screen !== "go-live" &&
+    screen !== "guest-live" &&
     screen !== "video-call" &&
     screen !== "settings";
 
@@ -1007,7 +1120,7 @@ export default function App() {
             initialLanguage={activeRoomLang}
             seatCount={activeHost?.seatCount || activeSeatCount}
             onSendRoomMessage={handleSendRoomMessage}
-            onClose={() => setScreen("rooms")}
+            onClose={() => handleCloseActiveRoom(activeHost?.id)}
             onOpenGift={(host) => {
               setGiftPkSide(undefined);
               setGiftTarget(host);
@@ -1055,7 +1168,7 @@ export default function App() {
           />
         )}
 
-        {(screen === "go-live" || screen === "video-call") && (
+        {(screen === "go-live" || screen === "guest-live" || screen === "video-call") && (
           <LiveBroadcastScreen
             mode={screen}
             host={currentHost}
@@ -1070,9 +1183,10 @@ export default function App() {
             }}
             onLiveStatusChange={(isLive, roomName) => {
               if (!user.uid) return;
+              const liveId = activeHost?.id || `live_${user.uid}`;
               const liveDoc: HostItem = {
-                ...selfHostFallback,
-                id: `live_${user.uid}`,
+                ...(activeHost || selfHostFallback),
+                id: liveId,
                 channelName: roomName,
                 isOnline: true,
               };
@@ -1087,7 +1201,7 @@ export default function App() {
                 void deleteRoomInFirestore(liveDoc.id).catch(() => {});
               }
             }}
-            onClose={() => setScreen(screen === "go-live" ? "home" : "realmatch")}
+            onClose={() => handleCloseActiveRoom(activeHost?.id)}
             onToast={showToast}
           />
         )}
@@ -1165,18 +1279,10 @@ export default function App() {
         {/* Shared Broadcast & Rooms Bottom Sheet (Center Camera + Home Mic button) */}
         <BroadcastSheet
           open={broadcastSheetOpen}
-          liveCount={hosts.length}
           onClose={() => setBroadcastSheetOpen(false)}
-          onGoLive={() => setScreen("go-live")}
+          onCreateGuestRoom={handleCreateGuestRoom}
           onCreatePartyRoom={handleCreatePartyRoom}
-          onJoinAsGuest={() => {
-            setScreen("rooms");
-            showToast(
-              hosts.length > 0
-                ? "Pick a room and tap Request Guest Seat"
-                : "No live rooms yet — start one or wait for a host"
-            );
-          }}
+          onStartGoLive={handleStartGoLive}
         />
 
         {/* Gift Tray Sheet (live Firestore active gifts only, zero demo gifts) */}

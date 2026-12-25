@@ -8,6 +8,7 @@ export type AppScreen =
   | "chat"
   | "signup"
   | "go-live"
+  | "guest-live"
   | "video-call"
   | "profile"
   | "wallet"
@@ -106,6 +107,7 @@ export interface HostItem {
   totalGiftsReceived: number;
   agencyName?: string;
   seatCount?: RoomSeatCount;
+  ownerUid?: string;
 }
 
 // Firestore collection: agencies
@@ -161,10 +163,12 @@ export type RoomSeatCount = 4 | 6 | 8 | 16;
 
 export interface RoomSeat {
   seatNumber: number; // 0 = Host seat, 99 = VIP seat, 1..16 = guest seats
+  userId?: string;
   userName: string;
   isOccupied: boolean;
   isMuted: boolean;
   isSpeaking: boolean;
+  camOff?: boolean;
   isVip?: boolean;
   frameId?: string;
   portrait?: PortraitStyle;

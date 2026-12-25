@@ -76,21 +76,21 @@ service cloud.firestore {
         && (data.roomType == 'Video Room' || data.roomType == 'Audio Room');
     }
 
-    // 2. hosts (public lobby read, verified write)
+    // 2. hosts (public lobby read, verified owner/admin write)
     match /hosts/{hostId} {
       allow get: if isValidId(hostId);
       allow list: if true;
-      allow create: if isValidId(hostId) && (isAdmin() || isVerified()) && isValidRoomLike(incoming());
-      allow update: if isValidId(hostId) && isValidRoomLike(incoming()) && (isAdmin() || isVerified());
+      allow create: if isValidId(hostId) && isValidRoomLike(incoming()) && (isAdmin() || (isVerified() && incoming().ownerUid == request.auth.uid));
+      allow update: if isValidId(hostId) && isValidRoomLike(incoming()) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid));
       allow delete: if isValidId(hostId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
     }
 
-    // 10. rooms (public lobby read, verified create/update)
+    // 10. rooms (public lobby read, verified owner/admin write)
     match /rooms/{roomId} {
       allow get: if isValidId(roomId);
       allow list: if true;
-      allow create: if isValidId(roomId) && (isAdmin() || isVerified()) && isValidRoomLike(incoming());
-      allow update: if isValidId(roomId) && isValidRoomLike(incoming()) && (isAdmin() || isVerified());
+      allow create: if isValidId(roomId) && isValidRoomLike(incoming()) && (isAdmin() || (isVerified() && incoming().ownerUid == request.auth.uid));
+      allow update: if isValidId(roomId) && isValidRoomLike(incoming()) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid));
       allow delete: if isValidId(roomId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
     }
 
@@ -104,8 +104,8 @@ service cloud.firestore {
     match /agencies/{agencyId} {
       allow get: if isValidId(agencyId);
       allow list: if true;
-      allow create: if isValidId(agencyId) && (isAdmin() || isVerified()) && isValidAgency(incoming());
-      allow update: if isValidId(agencyId) && isValidAgency(incoming()) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow create: if isValidId(agencyId) && isValidAgency(incoming()) && (isAdmin() || (isVerified() && incoming().ownerUid == request.auth.uid));
+      allow update: if isValidId(agencyId) && isValidAgency(incoming()) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid));
       allow delete: if isValidId(agencyId) && isAdmin();
     }
 
@@ -118,14 +118,15 @@ service cloud.firestore {
 
     function isValidGift(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 80
-        && (('price' in data && data.price is number && data.price >= 0)
+        && (('coinPrice' in data && data.coinPrice is number && data.coinPrice >= 0)
+            || ('price' in data && data.price is number && data.price >= 0)
             || ('coins' in data && data.coins is number && data.coins >= 0));
     }
 
-    // 5. gifts (public read for instant gift box sync, admin write)
+    // 5. gifts (public read for active gifts only, admin read/write all)
     match /gifts/{giftId} {
-      allow get: if isValidId(giftId);
-      allow list: if true;
+      allow get: if isValidId(giftId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
       allow create, update: if isValidId(giftId) && isAdmin() && isValidGift(incoming());
       allow delete: if isValidId(giftId) && isAdmin();
     }
@@ -165,10 +166,10 @@ service cloud.firestore {
         && data.active is bool;
     }
 
-    // 8. banners (public read, admin write)
+    // 8. banners (public read for active banners only, admin read/write all)
     match /banners/{bannerId} {
-      allow get: if isValidId(bannerId);
-      allow list: if true;
+      allow get: if isValidId(bannerId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
       allow create, update: if isValidId(bannerId) && isAdmin() && isValidBanner(incoming());
       allow delete: if isValidId(bannerId) && isAdmin();
     }

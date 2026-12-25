@@ -25,6 +25,11 @@ export const FIRESTORE_DATABASE_ID: string = "(default)";
 // [2] CONNECTED: LiveKit public WebSocket URL (server API key & secret stay on server only)
 export const LIVEKIT_URL: string = "wss://nexo-live-02w274ms.livekit.cloud";
 
+// [3] CONNECTED: Railway LiveKit Token Server URL
+export const TOKEN_SERVER_URL: string = (
+  import.meta.env.VITE_TOKEN_SERVER_URL || "https://nexo-live-production.up.railway.app"
+).replace(/\/+$/, "");
+
 // Bootstrapped admin email (also verified in firestore.rules)
 export const BOOTSTRAP_ADMIN_EMAIL = "malikfaizanyaqoob78@gmail.com";
 

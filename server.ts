@@ -51,6 +51,18 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "64kb" }));
 
+  // Allow cross-origin token requests when deployed on Railway
+  app.use("/api", (_req, res, next) => {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (_req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // Public status endpoint (NEVER exposes API key or secret)
   app.get("/api/livekit-status", (_req, res) => {
     res.json({

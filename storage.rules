@@ -1,41 +1,75 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'malikfaizanyaqoob78@gmail.com' ||
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+      );
     }
 
     function isImage() {
       return request.resource.contentType.matches('image/.*');
     }
 
-    function underSizeLimit(maxMB) {
-      return request.resource.size < maxMB * 1024 * 1024;
+    function isVideo() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime)');
     }
 
-    // User profile photos
+    function underSizeLimit(maxMB) {
+      return request.resource.size > 0 && request.resource.size <= maxMB * 1024 * 1024;
+    }
+
+    // User profile photos (owner-only write, public read)
     match /avatars/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn()
+      allow create, update: if isSignedIn()
         && request.auth.uid == userId
         && isImage()
         && underSizeLimit(5);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
     }
 
-    // Live stream & party room cover photos
+    // Live stream & party room cover photos (owner or admin write, public read)
     match /covers/{hostId}/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn()
+      allow create, update: if isSignedIn()
+        && (request.auth.uid == hostId || isAdmin())
         && isImage()
         && underSizeLimit(8);
+      allow delete: if isSignedIn() && (request.auth.uid == hostId || isAdmin());
     }
 
-    // Gift images / icons uploaded from Admin Panel
+    // Gift animation videos uploaded from Admin Panel (admin-only write, public read)
+    match /gifts/videos/{giftId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && isVideo()
+        && underSizeLimit(25);
+      allow delete: if isAdmin();
+    }
+
+    // Gift images / icons uploaded from Admin Panel (admin-only write, public read)
     match /gifts/{giftId}/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn()
+      allow create, update: if giftId != 'videos'
+        && isAdmin()
         && isImage()
         && underSizeLimit(4);
+      allow delete: if giftId != 'videos' && isAdmin();
     }
   }
 }

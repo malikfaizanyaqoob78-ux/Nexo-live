@@ -109,11 +109,12 @@ export function ScreensProfile({
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     try {
       const url = await uploadUserAvatar(user.uid, file);
-      onUpdateUser({ avatarUrl: url });
-      onToast("Profile photo updated");
+      onUpdateUser({ photo: url, avatarUrl: url });
+      onToast("Profile DP updated");
     } catch {
       onToast("Failed to upload photo");
     }

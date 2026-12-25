@@ -7,11 +7,7 @@ import {
   VideoOff,
   Gift,
   Send,
-  Eye,
   Heart,
-  Radio,
-  AlertTriangle,
-  RotateCcw,
   Swords,
   Crown,
   UserPlus,
@@ -31,6 +27,7 @@ import {
   livekitManager,
   type LiveKitRemotePeer,
   type LiveKitRole,
+  type RoomSignalEvent,
 } from "../services/livekitService";
 import type {
   GuestRequest,
@@ -49,9 +46,10 @@ import {
   getStoreItem,
   type FloatingHeart,
 } from "./LiveEffects";
+import { EndLiveModal } from "./EndLiveModal";
 
 interface LiveBroadcastScreenProps {
-  mode: "go-live" | "video-call";
+  mode: "go-live" | "guest-live" | "video-call";
   host: HostItem;
   currentUser: UserProfile;
   messages: RoomChatMessage[];
@@ -70,6 +68,7 @@ interface GuestSlotState {
   userName: string;
   level?: number;
   isMuted: boolean;
+  camOff?: boolean;
   isLocal?: boolean;
   portrait?: PortraitStyle;
   avatarUrl?: string;
@@ -140,6 +139,8 @@ export function LiveBroadcastScreen({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const [remotePeers, setRemotePeers] = useState<LiveKitRemotePeer[]>([]);
+  const [peerAvatarMap, setPeerAvatarMap] = useState<Record<string, string>>({});
+  const [peerCamOffMap, setPeerCamOffMap] = useState<Record<string, boolean>>({});
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
   const [showGrandEntry, setShowGrandEntry] = useState(
     Boolean(currentUser.equippedEntryId || currentUser.vipTier > 0)
@@ -147,24 +148,36 @@ export function LiveBroadcastScreen({
 
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
-  const [statusText, setStatusText] = useState("Connecting...");
   const [isConnected, setIsConnected] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [hasLocalVideo, setHasLocalVideo] = useState(false);
   const [remoteVideoCount, setRemoteVideoCount] = useState(0);
-  const [viewerCount, setViewerCount] = useState(host.viewers || 1);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [retryCount, setRetryCount] = useState(0);
+  const [participantCount, setParticipantCount] = useState(Math.max(1, host.viewers || 1));
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [draft, setDraft] = useState("");
   const [likes, setLikes] = useState(host.likes || 0);
   const [giftCount, setGiftCount] = useState(0);
+  const [requestRejected, setRequestRejected] = useState(false);
 
-  const isOwnerGoLive = mode === "go-live";
-  const isGuestOnStage = guestAcceptedSlot !== null;
-  const roomName = isOwnerGoLive
-    ? `live_${currentUser.nexoId || currentUser.uid || "host"}`
-    : host.channelName || `live_${host.id}`;
+  // Separate modes: Go Live (full-screen TikTok-style + PK allowed), Guest Mode (1 big host + 8 small guests, NO PK)
+  const isOwnerGoLive = mode === "go-live" || mode === "guest-live";
+  const isGoLiveMode =
+    mode === "go-live" ||
+    (mode === "video-call" &&
+      Boolean(host.tags?.includes("Live")) &&
+      !Boolean(host.tags?.includes("Guest")));
+  const isPkAllowed = mode === "go-live";
+  const isPkActive = isPkAllowed && pkActive;
+  const isGuestOnStage = !isOwnerGoLive && guestAcceptedSlot !== null;
+  const roomName =
+    mode === "guest-live"
+      ? host.channelName || `guest_${currentUser.nexoId || currentUser.uid || "host"}`
+      : mode === "go-live"
+      ? host.channelName || `live_${currentUser.nexoId || currentUser.uid || "host"}`
+      : host.channelName || `live_${host.id}`;
 
-  const effectiveRole: LiveKitRole = pkActive
+  const effectiveRole: LiveKitRole = isPkActive
     ? "pk"
     : isOwnerGoLive
     ? "host"
@@ -177,6 +190,55 @@ export function LiveBroadcastScreen({
 
   const entryItem = getStoreItem(currentUser.equippedEntryId);
   const currentUserId = currentUser.uid || "self";
+  const fallbackIdentityRef = useRef(`user_${Math.floor(100000 + Math.random() * 899999)}`);
+  const roomIdentity = currentUser.uid || fallbackIdentityRef.current;
+  const hostOwnerId = isOwnerGoLive ? roomIdentity : host.ownerUid || host.id;
+  const myAvatarUrl = currentUser.photo || currentUser.avatarUrl;
+
+  const onToastRef = useRef(onToast);
+  const onLiveStatusChangeRef = useRef(onLiveStatusChange);
+  const userNameRef = useRef(currentUser.name || "NEXO User");
+  const lastJoinedRoleRef = useRef<LiveKitRole | null>(null);
+  const guestSlotsRef = useRef<GuestSlotState[]>(guestSlots);
+  const guestRequestsRef = useRef<GuestRequest[]>(guestRequests);
+  const camOffRef = useRef(camOff);
+  const myAvatarRef = useRef(myAvatarUrl);
+
+  useEffect(() => {
+    guestSlotsRef.current = guestSlots;
+  }, [guestSlots]);
+
+  useEffect(() => {
+    guestRequestsRef.current = guestRequests;
+  }, [guestRequests]);
+
+  useEffect(() => {
+    camOffRef.current = camOff;
+  }, [camOff]);
+
+  useEffect(() => {
+    myAvatarRef.current = myAvatarUrl;
+  }, [myAvatarUrl]);
+
+  useEffect(() => {
+    onToastRef.current = onToast;
+  }, [onToast]);
+
+  useEffect(() => {
+    onLiveStatusChangeRef.current = onLiveStatusChange;
+  }, [onLiveStatusChange]);
+
+  useEffect(() => {
+    userNameRef.current = currentUser.name || "NEXO User";
+  }, [currentUser.name]);
+
+  // Running live / guest session timer (MM:SS)
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, []);
 
   // Count gift messages sent during this live session
   useEffect(() => {
@@ -184,9 +246,9 @@ export function LiveBroadcastScreen({
     setGiftCount(c);
   }, [messages]);
 
-  // PK Countdown timer
+  // PK Countdown timer (Go Live only)
   useEffect(() => {
-    if (!pkActive || pkEnded) return;
+    if (!isPkActive || pkEnded) return;
     const timer = window.setInterval(() => {
       setPkSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -197,27 +259,217 @@ export function LiveBroadcastScreen({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [pkActive, pkEnded]);
+  }, [isPkActive, pkEnded]);
+
+  // Re-attach local/remote video containers whenever layout or camera state changes
+  useEffect(() => {
+    if (!camOff && hasLocalVideo && localVideoRef.current) {
+      livekitManager.attachLocalVideo(localVideoRef.current);
+    }
+    livekitManager.setRemoteVideoContainer(isPkActive ? remoteVideoContainerRef.current : null);
+  }, [isPkActive, isGuestOnStage, isGoLiveMode, camOff, hasLocalVideo]);
+
+  // Handle real-time LiveKit DataChannel room events (requests, Accept/Reject, seats, camera/DP sync)
+  const handleRoomSignal = useRef<(event: RoomSignalEvent, senderId?: string) => void>(() => {});
+  handleRoomSignal.current = (event, senderId) => {
+    const uid = event.userId || senderId || "";
+    if (event.avatarUrl && uid) {
+      setPeerAvatarMap((prev) => ({ ...prev, [uid]: event.avatarUrl! }));
+    }
+
+    switch (event.type) {
+      case "state_sync_request": {
+        if (isOwnerGoLive) {
+          void livekitManager.publishSignal({
+            type: "state_sync",
+            userId: roomIdentity,
+            camOff: camOffRef.current,
+            avatarUrl: myAvatarRef.current,
+            payload: {
+              slots: guestSlotsRef.current.map((s) => ({ ...s, isLocal: false })),
+              requests: guestRequestsRef.current,
+            },
+          });
+        }
+        break;
+      }
+      case "state_sync": {
+        if (!isOwnerGoLive && event.payload && typeof event.payload === "object") {
+          const data = event.payload as {
+            slots?: GuestSlotState[];
+            requests?: GuestRequest[];
+          };
+          if (event.userId && typeof event.camOff === "boolean") {
+            setPeerCamOffMap((prev) => ({ ...prev, [event.userId!]: event.camOff! }));
+          }
+          if (Array.isArray(data.slots)) {
+            const clean = data.slots
+              .filter((s) => s.userId !== hostOwnerId)
+              .map((s) => ({ ...s, isLocal: s.userId === roomIdentity }));
+            setGuestSlots(clean);
+            const mine = clean.find((s) => s.userId === roomIdentity);
+            setGuestAcceptedSlot(mine ? mine.slotNumber : null);
+          }
+          if (Array.isArray(data.requests)) {
+            setGuestRequests(data.requests);
+          }
+        }
+        break;
+      }
+      case "request": {
+        if (!uid || uid === hostOwnerId) return;
+        // One person only one seat — ignore if already seated
+        if (guestSlotsRef.current.some((s) => s.userId === uid)) return;
+        const req: GuestRequest = {
+          id: event.requestId || `greq_${uid}_${event.ts || Date.now()}`,
+          userId: uid,
+          userName: event.userName || "Guest",
+          wantsVideo: event.wantsVideo !== false,
+          preferredSeat: event.preferredSeat,
+          avatarUrl: event.avatarUrl,
+          portrait: currentUser.portrait,
+          timestamp: event.ts || Date.now(),
+        };
+        setGuestRequests((prev) => [...prev.filter((r) => r.userId !== uid), req]);
+        if (isOwnerGoLive) {
+          onToastRef.current(`${req.userName} requested a guest seat`);
+        }
+        break;
+      }
+      case "cancel_request": {
+        if (!uid) return;
+        setGuestRequests((prev) => prev.filter((r) => r.userId !== uid));
+        break;
+      }
+      case "accept": {
+        const seatNum = event.seatNumber;
+        if (!uid || uid === hostOwnerId || !seatNum || seatNum < 1 || seatNum > TOTAL_GUEST_SLOTS) {
+          return;
+        }
+        setGuestRequests((prev) => prev.filter((r) => r.userId !== uid));
+        setGuestSlots((prev) => [
+          ...prev.filter((s) => s.slotNumber !== seatNum && s.userId !== uid),
+          {
+            slotNumber: seatNum,
+            userId: uid,
+            userName: event.userName || "Guest",
+            isMuted: false,
+            camOff: false,
+            isLocal: uid === roomIdentity,
+            portrait: currentUser.portrait,
+            avatarUrl: event.avatarUrl,
+          },
+        ]);
+        if (uid === roomIdentity) {
+          setGuestRequested(false);
+          setRequestRejected(false);
+          setGuestAcceptedSlot(seatNum);
+          setShowRequestsSheet(false);
+          onToastRef.current(`Host accepted you onto Guest Box #${seatNum}`);
+        }
+        break;
+      }
+      case "reject": {
+        if (uid) {
+          setGuestRequests((prev) => prev.filter((r) => r.userId !== uid));
+        }
+        if (uid === roomIdentity) {
+          setGuestRequested(false);
+          setRequestRejected(true);
+          onToastRef.current("Host rejected your request. You cannot sit.");
+        }
+        break;
+      }
+      case "remove_guest":
+      case "leave_seat": {
+        const targetUid = event.userId || senderId;
+        const targetSlot = event.seatNumber;
+        setGuestSlots((prev) =>
+          prev.filter(
+            (s) =>
+              (targetUid ? s.userId !== targetUid : true) &&
+              (targetSlot ? s.slotNumber !== targetSlot : true)
+          )
+        );
+        if (targetUid === roomIdentity) {
+          setGuestAcceptedSlot(null);
+          setGuestRequested(false);
+          setHasLocalVideo(false);
+          if (event.type === "remove_guest") {
+            onToastRef.current("Host removed you from the guest seat");
+          }
+        }
+        break;
+      }
+      case "mute_state": {
+        if (!uid || typeof event.isMuted !== "boolean") return;
+        setGuestSlots((prev) =>
+          prev.map((s) => (s.userId === uid ? { ...s, isMuted: event.isMuted! } : s))
+        );
+        break;
+      }
+      case "cam_state": {
+        if (!uid || typeof event.camOff !== "boolean") return;
+        setPeerCamOffMap((prev) => ({ ...prev, [uid]: event.camOff! }));
+        setGuestSlots((prev) =>
+          prev.map((s) =>
+            s.userId === uid
+              ? { ...s, camOff: event.camOff, avatarUrl: event.avatarUrl || s.avatarUrl }
+              : s
+          )
+        );
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  useEffect(() => {
+    livekitManager.setSignalHandler((evt, senderId) => handleRoomSignal.current(evt, senderId));
+    return () => {
+      livekitManager.setSignalHandler(null);
+    };
+  }, []);
+
+  // Broadcast updated DP to room if user changes DP while live
+  useEffect(() => {
+    if (!isConnected || !myAvatarUrl) return;
+    void livekitManager.publishSignal({
+      type: "cam_state",
+      userId: roomIdentity,
+      camOff: camOffRef.current,
+      avatarUrl: myAvatarUrl,
+    });
+  }, [myAvatarUrl, isConnected, roomIdentity]);
 
   useEffect(() => {
     let mounted = true;
-    setErrorMsg(null);
-    setStatusText("Connecting...");
-    setIsConnected(false);
-    setHasLocalVideo(false);
-    setRemoteVideoCount(0);
+    const desiredRole: LiveKitRole = isOwnerGoLive
+      ? "host"
+      : isGuestOnStage
+      ? "guest"
+      : "viewer";
 
-    const identity = currentUser.uid || `user_${Math.floor(100000 + Math.random() * 899999)}`;
+    // Only reconnect when first joining or when a viewer gets promoted to guest speaker
+    const needsUpgrade =
+      lastJoinedRoleRef.current === "viewer" && desiredRole === "guest";
+    if (lastJoinedRoleRef.current !== null && !needsUpgrade) {
+      return;
+    }
+    lastJoinedRoleRef.current = desiredRole;
+    setIsConnected(false);
+    setIsReconnecting(false);
 
     livekitManager
       .joinRoom({
         roomName,
-        identity,
-        name: currentUser.name || "NEXO User",
-        role: effectiveRole,
-        enableVideo: canToggleMicCam,
+        identity: roomIdentity,
+        name: userNameRef.current,
+        role: desiredRole,
+        enableVideo: desiredRole === "host" || desiredRole === "guest",
         localVideoEl: localVideoRef.current,
-        remoteVideoContainer: pkActive ? remoteVideoContainerRef.current : null,
+        remoteVideoContainer: isPkActive ? remoteVideoContainerRef.current : null,
         audioContainer: audioContainerRef.current,
         onRemoteVideoCountChange: (count) => {
           if (!mounted) return;
@@ -229,69 +481,99 @@ export function LiveBroadcastScreen({
         },
         onParticipantCountChange: (count) => {
           if (!mounted) return;
-          setViewerCount(count);
+          setParticipantCount(Math.max(1, count));
+        },
+        onSignalEvent: (evt, senderId) => {
+          if (!mounted) return;
+          handleRoomSignal.current(evt, senderId);
+        },
+        onReconnecting: () => {
+          if (!mounted) return;
+          setIsReconnecting(true);
+        },
+        onReconnected: () => {
+          if (!mounted) return;
+          setIsReconnecting(false);
+          setIsConnected(true);
         },
         onMediaWarning: (msg) => {
           if (!mounted) return;
-          setErrorMsg(msg);
+          onToastRef.current(msg);
         },
         onDisconnected: () => {
           if (!mounted) return;
           setIsConnected(false);
-          setStatusText("Disconnected");
+          setIsReconnecting(false);
         },
       })
       .then((res) => {
         if (!mounted) return;
         setIsConnected(true);
+        setIsReconnecting(false);
         setHasLocalVideo(res.hasLocalVideo);
-        setViewerCount(res.participantCount);
-        setStatusText("Live started");
-        if (effectiveRole === "host" || effectiveRole === "pk") {
-          onLiveStatusChange?.(true, roomName);
+        if (desiredRole === "host") {
+          onLiveStatusChangeRef.current?.(true, roomName);
+          void livekitManager.publishSignal({
+            type: "cam_state",
+            userId: roomIdentity,
+            camOff: camOffRef.current,
+            avatarUrl: myAvatarRef.current,
+          });
+        } else {
+          void livekitManager.publishSignal({
+            type: "state_sync_request",
+            userId: roomIdentity,
+          });
         }
-        onToast("Live started");
+        onToastRef.current(desiredRole === "guest" ? "Camera & mic live in guest box" : "Live started");
       })
       .catch((err: unknown) => {
         if (!mounted) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("cancelled") || msg.includes("superseded")) return;
         setIsConnected(false);
-        setStatusText("Not connected");
-        setErrorMsg(msg);
-        onToast("Live could not start — check error on screen");
+        setIsReconnecting(false);
+        onToastRef.current(msg);
       });
 
     return () => {
       mounted = false;
+    };
+  }, [roomName, roomIdentity, isOwnerGoLive, isGuestOnStage, isPkActive]);
+
+  // Cleanly tear down LiveKit only when leaving the live screen
+  useEffect(() => {
+    return () => {
+      lastJoinedRoleRef.current = null;
       if (isOwnerGoLive) {
-        onLiveStatusChange?.(false, roomName);
+        onLiveStatusChangeRef.current?.(false, roomName);
       }
       void livekitManager.leaveRoom();
     };
-  }, [
-    roomName,
-    effectiveRole,
-    canToggleMicCam,
-    pkActive,
-    currentUser.uid,
-    currentUser.name,
-    retryCount,
-  ]);
+  }, [roomName, roomIdentity, isOwnerGoLive]);
 
-  // Build the 8 right-side guest boxes (2 cols × 4 rows) strictly from real accepted guests & real remote LiveKit peers
+  // Build the 8 right-side guest boxes (2 cols × 4 rows) strictly enforcing:
+  // 1) Host stays on host seat only (never placed into guest boxes 1..8)
+  // 2) One person occupies at most one seat
   const resolvedSlots = useMemo(() => {
     const map = new Map<number, GuestSlotState>();
+    const usedIds = new Set<string>([hostOwnerId]);
+
     for (const s of guestSlots) {
-      map.set(s.slotNumber, s);
+      if (!s.userId || usedIds.has(s.userId)) continue;
+      if (s.slotNumber < 1 || s.slotNumber > TOTAL_GUEST_SLOTS || map.has(s.slotNumber)) continue;
+      map.set(s.slotNumber, {
+        ...s,
+        avatarUrl: peerAvatarMap[s.userId] || s.avatarUrl,
+        camOff: peerCamOffMap[s.userId] ?? s.camOff,
+      });
+      usedIds.add(s.userId);
     }
 
     // Place any connected real remote LiveKit peers who publish media into next open slots
-    const usedIds = new Set(Array.from(map.values()).map((s) => s.userId));
-    usedIds.add(currentUserId);
     for (const peer of remotePeers) {
       if (usedIds.has(peer.identity)) continue;
-      if (!isOwnerGoLive && peer.identity === host.id) continue;
+      if (peer.identity === hostOwnerId) continue;
       if (!peer.hasVideo && peer.isMuted) continue;
       let freeSlot = -1;
       for (let i = 1; i <= TOTAL_GUEST_SLOTS; i++) {
@@ -306,6 +588,8 @@ export function LiveBroadcastScreen({
         userId: peer.identity,
         userName: peer.name || "Guest",
         isMuted: peer.isMuted,
+        camOff: peerCamOffMap[peer.identity] ?? !peer.hasVideo,
+        avatarUrl: peerAvatarMap[peer.identity],
       });
       usedIds.add(peer.identity);
     }
@@ -314,12 +598,18 @@ export function LiveBroadcastScreen({
       const slotNumber = idx + 1;
       return map.get(slotNumber) || null;
     });
-  }, [guestSlots, remotePeers, currentUserId, isOwnerGoLive, host.id]);
+  }, [guestSlots, remotePeers, hostOwnerId, peerAvatarMap, peerCamOffMap]);
 
   const occupiedGuests = resolvedSlots.filter((s): s is GuestSlotState => s !== null);
 
-  // Pick a remote peer for viewer's big Host box when watching
-  const hostRemotePeer = !isOwnerGoLive ? remotePeers[0] || null : null;
+  // Pick the host's remote peer for viewer's big Host box when watching
+  const hostRemotePeer = !isOwnerGoLive
+    ? remotePeers.find((p) => p.identity === hostOwnerId) || remotePeers[0] || null
+    : null;
+  const hostCamOffRemote = hostRemotePeer ? peerCamOffMap[hostRemotePeer.identity] === true : false;
+  const showHostLiveVideo = isOwnerGoLive
+    ? hasLocalVideo && !camOff
+    : Boolean(hostRemotePeer?.hasVideo && !hostCamOffRemote);
 
   const findNextEmptySlot = (preferred?: number | null): number | null => {
     if (preferred && preferred >= 1 && preferred <= TOTAL_GUEST_SLOTS) {
@@ -342,6 +632,7 @@ export function LiveBroadcastScreen({
   };
 
   const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    void livekitManager.unlockAudio();
     const now = Date.now();
     if (now - lastTapRef.current < 320) {
       const rect = e.currentTarget.getBoundingClientRect();
@@ -360,12 +651,32 @@ export function LiveBroadcastScreen({
       );
     }
     await livekitManager.setMicMuted(next);
+    void livekitManager.publishSignal({
+      type: "mute_state",
+      userId: roomIdentity,
+      isMuted: next,
+    });
   };
 
   const toggleCam = async () => {
     const next = !camOff;
     setCamOff(next);
-    await livekitManager.setCameraOff(next);
+    const live = await livekitManager.setCameraOff(next, next ? null : localVideoRef.current);
+    setHasLocalVideo(live && !next);
+    if (guestAcceptedSlot !== null) {
+      setGuestSlots((prev) =>
+        prev.map((s) =>
+          s.slotNumber === guestAcceptedSlot ? { ...s, camOff: next, avatarUrl: myAvatarUrl } : s
+        )
+      );
+    }
+    void livekitManager.publishSignal({
+      type: "cam_state",
+      userId: roomIdentity,
+      camOff: next,
+      avatarUrl: myAvatarUrl,
+    });
+    onToast(next ? "Camera off — showing DP photo" : "Camera on");
   };
 
   const toggleGuestSlotMute = (slotNumber: number) => {
@@ -384,6 +695,11 @@ export function LiveBroadcastScreen({
       }
       return [...prev, { ...slot, isMuted: nextMuted }];
     });
+    void livekitManager.publishSignal({
+      type: "mute_state",
+      userId: slot.userId,
+      isMuted: nextMuted,
+    });
     onToast(`${slot.userName} ${nextMuted ? "muted" : "unmuted"}`);
   };
 
@@ -391,49 +707,90 @@ export function LiveBroadcastScreen({
     const slot = resolvedSlots[slotNumber - 1];
     if (!slot) return;
     setGuestSlots((prev) => prev.filter((s) => s.slotNumber !== slotNumber));
-    if (slot.isLocal || guestAcceptedSlot === slotNumber) {
+    const isSelf = slot.isLocal || slot.userId === roomIdentity || guestAcceptedSlot === slotNumber;
+    if (isSelf) {
       setGuestAcceptedSlot(null);
       setGuestRequested(false);
     }
+    void livekitManager.publishSignal({
+      type: isSelf ? "leave_seat" : "remove_guest",
+      userId: slot.userId,
+      seatNumber: slotNumber,
+    });
     onSendMessage(`removed ${slot.userName} from guest seat #${slotNumber}`);
     onToast(`Removed ${slot.userName} from guest box`);
   };
 
   const handleRequestGuest = (preferredSlot?: number | null) => {
+    // Host stays on host seat only
+    if (isOwnerGoLive) {
+      onToast("Host stays on the host seat only");
+      return;
+    }
+    // Already seated -> allow leaving current seat only (one person one seat)
     if (isGuestOnStage && guestAcceptedSlot !== null) {
       handleRemoveGuest(guestAcceptedSlot);
       return;
     }
     if (guestRequested) {
       setGuestRequested(false);
-      setGuestRequests((prev) => prev.filter((r) => r.userId !== currentUserId));
+      setGuestRequests((prev) => prev.filter((r) => r.userId !== roomIdentity));
+      void livekitManager.publishSignal({
+        type: "cancel_request",
+        userId: roomIdentity,
+      });
       onToast("Guest request cancelled");
       return;
     }
     const req: GuestRequest = {
-      id: `greq_${Date.now()}`,
-      userId: currentUserId,
+      id: `greq_${roomIdentity}_${Date.now()}`,
+      userId: roomIdentity,
       userName: currentUser.name || "Guest",
       wantsVideo: true,
       preferredSeat: preferredSlot || targetSlotForSheet || undefined,
       portrait: currentUser.portrait,
-      avatarUrl: currentUser.photo || currentUser.avatarUrl,
+      avatarUrl: myAvatarUrl,
       timestamp: Date.now(),
     };
+    setRequestRejected(false);
     setGuestRequested(true);
     setGuestRequests((prev) => [...prev.filter((r) => r.userId !== req.userId), req]);
+    void livekitManager.publishSignal({
+      type: "request",
+      requestId: req.id,
+      userId: req.userId,
+      userName: req.userName,
+      preferredSeat: req.preferredSeat,
+      wantsVideo: true,
+      avatarUrl: req.avatarUrl,
+    });
     setShowRequestsSheet(false);
-    onToast("Guest seat requested — waiting for host to accept");
+    onToast("Request sent — waiting for host to accept");
   };
 
   const handleAcceptGuest = (req: GuestRequest) => {
+    if (!isOwnerGoLive) {
+      onToast("Only the host can accept requests");
+      return;
+    }
+    if (req.userId === hostOwnerId) {
+      setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
+      onToast("Host stays on the host seat only");
+      return;
+    }
+    const existingSeat = resolvedSlots.find((s) => s && s.userId === req.userId);
+    if (existingSeat) {
+      setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
+      onToast(`${req.userName} is already on Seat #${existingSeat.slotNumber}`);
+      return;
+    }
     const slotNum = findNextEmptySlot(req.preferredSeat ?? targetSlotForSheet);
     if (!slotNum) {
       onToast("All 8 guest boxes are full. Remove a guest first.");
       return;
     }
-    const isSelf = req.userId === currentUserId;
-    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
+    const isSelf = req.userId === roomIdentity;
+    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id && r.userId !== req.userId));
     setGuestSlots((prev) => [
       ...prev.filter((s) => s.slotNumber !== slotNum && s.userId !== req.userId),
       {
@@ -441,11 +798,20 @@ export function LiveBroadcastScreen({
         userId: req.userId,
         userName: req.userName,
         isMuted: false,
+        camOff: false,
         isLocal: isSelf,
         portrait: req.portrait,
         avatarUrl: req.avatarUrl,
       },
     ]);
+    void livekitManager.publishSignal({
+      type: "accept",
+      requestId: req.id,
+      userId: req.userId,
+      userName: req.userName,
+      seatNumber: slotNum,
+      avatarUrl: req.avatarUrl,
+    });
     if (isSelf) {
       setGuestRequested(false);
       setGuestAcceptedSlot(slotNum);
@@ -453,13 +819,20 @@ export function LiveBroadcastScreen({
     setTargetSlotForSheet(null);
     setShowRequestsSheet(false);
     onSendMessage(`accepted ${req.userName} into Guest Seat #${slotNum}!`);
-    onToast(`${req.userName} joined Guest Box #${slotNum} (camera & mic live)`);
+    onToast(`${req.userName} joined Guest Box #${slotNum}`);
   };
 
   const handleDeclineGuest = (req: GuestRequest) => {
-    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id));
-    if (req.userId === currentUserId) {
+    if (!isOwnerGoLive) return;
+    setGuestRequests((prev) => prev.filter((r) => r.id !== req.id && r.userId !== req.userId));
+    void livekitManager.publishSignal({
+      type: "reject",
+      requestId: req.id,
+      userId: req.userId,
+    });
+    if (req.userId === roomIdentity) {
       setGuestRequested(false);
+      setRequestRejected(true);
     }
     onToast(`Rejected ${req.userName}'s guest request`);
   };
@@ -473,6 +846,7 @@ export function LiveBroadcastScreen({
   };
 
   const togglePkBattle = () => {
+    if (!isPkAllowed) return;
     const next = !pkActive;
     setPkActive(next);
     setShowMoreMenu(false);
@@ -485,6 +859,16 @@ export function LiveBroadcastScreen({
       setPkEnded(false);
       onToast("Returned to Multi-Guest view");
     }
+  };
+
+  const handleConfirmEnd = async () => {
+    setShowEndConfirm(false);
+    lastJoinedRoleRef.current = null;
+    if (isOwnerGoLive) {
+      onLiveStatusChangeRef.current?.(false, roomName);
+    }
+    await livekitManager.leaveRoom();
+    onClose();
   };
 
   const handleSend = (e: React.FormEvent) => {
@@ -511,11 +895,44 @@ export function LiveBroadcastScreen({
   const hostDisplayLevel = isOwnerGoLive ? currentUser.level || 1 : host.level || 1;
   const hostDisplayAvatar = isOwnerGoLive
     ? currentUser.photo || currentUser.avatarUrl
-    : host.avatarUrl;
+    : peerAvatarMap[hostOwnerId] || (hostRemotePeer ? peerAvatarMap[hostRemotePeer.identity] : undefined) || host.avatarUrl;
   const hostDisplayPortrait = isOwnerGoLive ? currentUser.portrait : host.portrait;
+  const isFullScreenGoLive = isGoLiveMode && !isPkActive;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[radial-gradient(circle_at_25%_0%,#5B1696_0%,#24094E_48%,#13032B_100%)] text-white flex flex-col">
+      {/* FULL-SCREEN TIKTOK-LIVE BACKGROUND FOR GO LIVE */}
+      {isFullScreenGoLive && (
+        <div
+          onClick={handleStageTap}
+          className="absolute inset-0 z-0 overflow-hidden bg-[#190536]"
+        >
+          {showHostLiveVideo ? (
+            isOwnerGoLive ? (
+              <video
+                ref={localVideoRef}
+                autoPlay
+                muted
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              hostRemotePeer && <RemotePeerVideo peer={hostRemotePeer} />
+            )
+          ) : (
+            <HostPortrait
+              portrait={hostDisplayPortrait}
+              avatarUrl={hostDisplayAvatar}
+              alt={hostDisplayName}
+              className="w-full h-full object-cover"
+            />
+          )}
+          {/* Subtle top/bottom gradient scrims so UI pills & chat stay crisp */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/60 via-black/25 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/78 via-black/32 to-transparent" />
+        </div>
+      )}
+
       {/* Hidden container for remote audio tracks */}
       <div ref={audioContainerRef} className="hidden" />
 
@@ -547,25 +964,35 @@ export function LiveBroadcastScreen({
               NEXO <span className="text-[#FF5CA8] italic font-bold">Live</span>
             </span>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-rose-500 to-[#FF2E93] text-[9px] font-black tracking-wide shadow-md shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isReconnecting
+                    ? "bg-amber-300 animate-pulse"
+                    : isConnected
+                    ? "bg-emerald-300 animate-pulse"
+                    : "bg-white animate-pulse"
+                }`}
+              />
               LIVE
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={togglePkBattle}
-            aria-label="PK Battle"
-            className={`w-8 h-8 rounded-full flex items-center justify-center border cursor-pointer ${
-              pkActive
-                ? "nexo-pink-btn border-amber-300"
-                : "bg-gradient-to-br from-purple-600/80 to-pink-500/75 border-white/25"
-            }`}
-          >
-            <Gem className="w-4 h-4 text-white" />
-          </button>
+          {isPkAllowed && (
+            <button
+              type="button"
+              onClick={togglePkBattle}
+              aria-label="PK Battle"
+              className={`w-8 h-8 rounded-full flex items-center justify-center border cursor-pointer ${
+                isPkActive
+                  ? "nexo-pink-btn border-amber-300"
+                  : "bg-gradient-to-br from-purple-600/80 to-pink-500/75 border-white/25"
+              }`}
+            >
+              <Gem className="w-4 h-4 text-white" />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleShareRoom}
@@ -576,67 +1003,58 @@ export function LiveBroadcastScreen({
           </button>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close live"
-            className="w-8 h-8 rounded-full bg-white/12 border border-white/20 flex items-center justify-center cursor-pointer"
+            onClick={() => setShowEndConfirm(true)}
+            aria-label="End live"
+            className="w-8 h-8 rounded-full bg-rose-500/25 border border-rose-300/45 flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      {/* Viewer count & live connection status row */}
-      <div className="relative z-20 px-3 pb-2 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/42 border border-white/15 text-[10px] font-bold tabular-nums">
-            <Eye className="w-3 h-3 text-pink-300" />
-            {viewerCount}
+      {/* People Count + Running Minutes Timer Row matching Image 1 */}
+      <div className="relative z-20 px-3 pb-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex -space-x-2 shrink-0">
+            <div className="w-6 h-6 rounded-full overflow-hidden border border-pink-300/70">
+              <HostPortrait
+                portrait={hostDisplayPortrait}
+                avatarUrl={hostDisplayAvatar}
+                alt={hostDisplayName}
+                variant="circle"
+              />
+            </div>
+            {occupiedGuests.slice(0, 3).map((g) => (
+              <div
+                key={`hdr_${g.slotNumber}`}
+                className="w-6 h-6 rounded-full overflow-hidden border border-purple-200/70"
+              >
+                <HostPortrait
+                  portrait={g.portrait || currentUser.portrait}
+                  avatarUrl={g.avatarUrl}
+                  alt={g.userName}
+                  variant="circle"
+                />
+              </div>
+            ))}
+          </div>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/42 border border-white/18 text-[10px] font-bold text-white tabular-nums shrink-0">
+            <Users className="w-3 h-3 text-pink-300" />
+            {Math.max(participantCount, 1 + occupiedGuests.length)}
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/35 border border-white/12 text-[9px] font-semibold text-pink-100">
-            <Radio
-              className={`w-2.5 h-2.5 ${
-                isConnected ? "text-emerald-400" : errorMsg ? "text-amber-300" : "text-[#FF2E93]"
-              }`}
-            />
-            {statusText}
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/42 border border-white/18 text-[10px] font-bold text-white tabular-nums shrink-0">
+            <Clock className="w-3 h-3 text-amber-300" />
+            {formatTimer(elapsedSeconds)}
           </span>
         </div>
-        {!isOwnerGoLive && (
-          <button
-            type="button"
-            onClick={() => {
-              setTargetSlotForSheet(null);
-              setShowRequestsSheet(true);
-            }}
-            className="text-[10px] font-bold text-pink-200 hover:text-white cursor-pointer"
-          >
-            {isGuestOnStage ? `On Seat #${guestAcceptedSlot}` : "Tap + to join"}
-          </button>
-        )}
+
+        <span className="text-[10px] font-bold text-pink-200 truncate">
+          {host.roomTitle || (mode === "guest-live" ? "Guest Live" : "NEXO Live")}
+        </span>
       </div>
 
-      {/* Clear Error Banner if LiveKit failed */}
-      {errorMsg && (
-        <div className="relative z-20 mx-3 mb-2 rounded-2xl bg-[#2A0B4E]/95 border border-rose-400/55 px-3 py-2 shadow-lg shrink-0">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
-            <p className="text-[10px] leading-snug text-white/90 break-words flex-1">
-              {errorMsg}
-            </p>
-            <button
-              type="button"
-              onClick={() => setRetryCount((c) => c + 1)}
-              className="nexo-pink-btn px-2 py-0.5 rounded-full text-[9px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <RotateCcw className="w-2.5 h-2.5" />
-              Retry
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* PK Battle Header Bar (when PK active) */}
-      {pkActive && (
+      {/* PK Battle Header Bar (Go Live only, when PK active) */}
+      {isPkActive && (
         <div className="relative z-20 px-3 mb-2 space-y-1 shrink-0 animate-fade-in">
           <div className="flex items-center justify-center">
             <span className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-black/65 border border-amber-300/60 text-[10px] font-black text-amber-200 tabular-nums">
@@ -658,29 +1076,30 @@ export function LiveBroadcastScreen({
         </div>
       )}
 
-      {/* MAIN STAGE */}
+      {/* MAIN STAGE (hidden container when Go Live is full-screen background) */}
       <div
         onClick={handleStageTap}
-        className="relative z-10 px-2.5 shrink-0"
+        className={`relative z-10 px-2.5 shrink-0 ${isFullScreenGoLive ? "hidden" : ""}`}
       >
-        {pkActive ? (
-          /* Split-screen PK Battle layout */
+        {isPkActive ? (
+          /* Split-screen PK Battle layout (Go Live only) */
           <div className="relative grid grid-cols-2 gap-1 h-[380px] rounded-2xl overflow-hidden border border-pink-400/50 bg-black/40">
             <div className="relative w-full h-full overflow-hidden bg-[#240A4A]">
-              <HostPortrait
-                portrait={currentUser.portrait}
-                avatarUrl={currentUser.photo || currentUser.avatarUrl}
-                alt={currentUser.name || "Host"}
-              />
-              <video
-                ref={localVideoRef}
-                autoPlay
-                muted
-                playsInline
-                className={`absolute inset-0 w-full h-full object-cover ${
-                  hasLocalVideo && !camOff ? "opacity-100" : "opacity-0"
-                }`}
-              />
+              {hasLocalVideo && !camOff ? (
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              ) : (
+                <HostPortrait
+                  portrait={currentUser.portrait}
+                  avatarUrl={currentUser.photo || currentUser.avatarUrl}
+                  alt={currentUser.name || "Host"}
+                />
+              )}
               {pkEnded && winner === "pink" && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/35">
                   <Crown className="w-10 h-10 text-amber-300 animate-crown-pop" />
@@ -702,11 +1121,13 @@ export function LiveBroadcastScreen({
             </div>
 
             <div className="relative w-full h-full overflow-hidden bg-[#1A0638]">
-              <HostPortrait
-                portrait={host.portrait}
-                avatarUrl={host.avatarUrl}
-                alt={host.name || "Opponent"}
-              />
+              {remoteVideoCount === 0 && (
+                <HostPortrait
+                  portrait={host.portrait}
+                  avatarUrl={host.avatarUrl}
+                  alt={host.name || "Opponent"}
+                />
+              )}
               <div
                 ref={remoteVideoContainerRef}
                 className={`absolute inset-0 ${
@@ -740,32 +1161,33 @@ export function LiveBroadcastScreen({
         ) : (
           /* EXACT MULTI-GUEST LAYOUT: Left big tall Host box + Right 8 small guest boxes (2 cols × 4 rows) */
           <div className="grid grid-cols-2 gap-1.5 h-[396px]">
-            {/* LEFT: Big Tall HOST Video Box */}
+            {/* LEFT: Big Tall HOST Video Box — camera ON shows ONLY video (no DP); camera OFF shows DP */}
             <div
               className={`relative h-full rounded-2xl overflow-hidden bg-[#270A54] border border-[#FF5CA8]/50 shadow-[0_0_24px_rgba(255,46,147,0.25)] ${getFrameClass(
                 isOwnerGoLive ? currentUser.equippedFrameId : undefined
               )}`}
             >
-              <HostPortrait
-                portrait={hostDisplayPortrait}
-                avatarUrl={hostDisplayAvatar}
-                alt={hostDisplayName}
-              />
-              {isOwnerGoLive ? (
-                <video
-                  ref={localVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className={`absolute inset-0 w-full h-full object-cover ${
-                    hasLocalVideo && !camOff ? "opacity-100" : "opacity-0"
-                  }`}
-                />
+              {showHostLiveVideo ? (
+                isOwnerGoLive ? (
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                ) : (
+                  hostRemotePeer && <RemotePeerVideo peer={hostRemotePeer} />
+                )
               ) : (
-                hostRemotePeer && <RemotePeerVideo peer={hostRemotePeer} />
+                <HostPortrait
+                  portrait={hostDisplayPortrait}
+                  avatarUrl={hostDisplayAvatar}
+                  alt={hostDisplayName}
+                />
               )}
 
-              {/* Subtle bottom scrim for pills */}
+              {/* Subtle top/bottom scrim for pills */}
               <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
               <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/65 to-transparent pointer-events-none" />
 
@@ -858,10 +1280,10 @@ export function LiveBroadcastScreen({
                         +
                       </span>
                       <span className="text-[9px] font-extrabold text-white leading-tight">
-                        Invite
+                        {isOwnerGoLive ? "Invite" : "Request"}
                       </span>
                       <span className="text-[7px] text-purple-200/75 leading-tight truncate max-w-full">
-                        Tap to add guest
+                        {isOwnerGoLive ? "Tap to add guest" : "Tap to request"}
                       </span>
                     </button>
                   );
@@ -870,6 +1292,10 @@ export function LiveBroadcastScreen({
                 const matchingPeer = !slot.isLocal
                   ? remotePeers.find((p) => p.identity === slot.userId)
                   : null;
+                const slotShowsVideo =
+                  slot.isLocal && !isOwnerGoLive
+                    ? hasLocalVideo && !camOff
+                    : Boolean(matchingPeer?.hasVideo && !slot.camOff);
 
                 return (
                   <div
@@ -880,23 +1306,25 @@ export function LiveBroadcastScreen({
                         : "border-white/20"
                     }`}
                   >
-                    <HostPortrait
-                      portrait={slot.portrait || currentUser.portrait}
-                      avatarUrl={slot.avatarUrl}
-                      alt={slot.userName}
-                    />
-                    {slot.isLocal && !isOwnerGoLive ? (
-                      <video
-                        ref={localVideoRef}
-                        autoPlay
-                        muted
-                        playsInline
-                        className={`absolute inset-0 w-full h-full object-cover ${
-                          hasLocalVideo && !camOff ? "opacity-100" : "opacity-0"
-                        }`}
-                      />
+                    {/* Camera ON shows ONLY live video; camera OFF shows DP photo */}
+                    {slotShowsVideo ? (
+                      slot.isLocal && !isOwnerGoLive ? (
+                        <video
+                          ref={localVideoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ) : (
+                        matchingPeer && <RemotePeerVideo peer={matchingPeer} />
+                      )
                     ) : (
-                      matchingPeer && <RemotePeerVideo peer={matchingPeer} />
+                      <HostPortrait
+                        portrait={slot.portrait || currentUser.portrait}
+                        avatarUrl={slot.avatarUrl}
+                        alt={slot.userName}
+                      />
                     )}
 
                     <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/75 to-transparent pointer-events-none" />
@@ -1035,34 +1463,48 @@ export function LiveBroadcastScreen({
 
         {/* Prominent Pink Mute / Unmute Toggle Switch (or Request Seat for viewers) */}
         {canToggleMicCam ? (
-          <button
-            type="button"
-            onClick={toggleMic}
-            aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-            className={`flex-1 max-w-[148px] h-10 rounded-full px-3 flex items-center justify-between gap-2 border cursor-pointer transition-all shadow-lg ${
-              micMuted
-                ? "bg-gradient-to-r from-[#A21CAF]/90 to-[#FF2E93]/90 border-pink-200/70"
-                : "bg-gradient-to-r from-[#6D28D9]/85 to-[#9333EA]/85 border-purple-200/45"
-            }`}
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              {micMuted ? (
-                <MicOff className="w-4 h-4 text-white shrink-0" />
-              ) : (
-                <Mic className="w-4 h-4 text-white shrink-0" />
-              )}
-              <span className="text-[11px] font-extrabold text-white truncate">
-                {micMuted ? "Muted" : "Mic On"}
-              </span>
-            </span>
-            <span
-              className={`w-7 h-4 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
-                micMuted ? "bg-white/30 justify-end" : "bg-emerald-400/80 justify-start"
+          <div className="flex items-center gap-1.5 flex-1 justify-center min-w-0">
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
+              className={`flex-1 max-w-[122px] h-10 rounded-full px-2.5 flex items-center justify-between gap-1.5 border cursor-pointer transition-all shadow-lg ${
+                micMuted
+                  ? "bg-gradient-to-r from-[#A21CAF]/90 to-[#FF2E93]/90 border-pink-200/70"
+                  : "bg-gradient-to-r from-[#6D28D9]/85 to-[#9333EA]/85 border-purple-200/45"
               }`}
             >
-              <span className="w-3 h-3 rounded-full bg-white shadow-sm" />
-            </span>
-          </button>
+              <span className="flex items-center gap-1 min-w-0">
+                {micMuted ? (
+                  <MicOff className="w-3.5 h-3.5 text-white shrink-0" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5 text-white shrink-0" />
+                )}
+                <span className="text-[10px] font-extrabold text-white truncate">
+                  {micMuted ? "Muted" : "Mic On"}
+                </span>
+              </span>
+              <span
+                className={`w-6 h-3.5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                  micMuted ? "bg-white/30 justify-end" : "bg-emerald-400/80 justify-start"
+                }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-white shadow-sm" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void toggleCam()}
+              aria-label={camOff ? "Turn camera on" : "Turn camera off"}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer shrink-0 shadow-md ${
+                camOff
+                  ? "bg-rose-500/45 border-rose-200/70 text-white"
+                  : "bg-white/14 border-white/28 text-white"
+              }`}
+            >
+              {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -1070,11 +1512,13 @@ export function LiveBroadcastScreen({
             className={`flex-1 max-w-[148px] h-10 rounded-full px-3 flex items-center justify-center gap-1.5 border text-[11px] font-extrabold cursor-pointer ${
               guestRequested
                 ? "bg-amber-500/40 border-amber-300/65 text-amber-100"
+                : requestRejected
+                ? "bg-rose-500/35 border-rose-300/60 text-rose-100"
                 : "nexo-pink-btn border-pink-200/60 text-white"
             }`}
           >
             <UserPlus className="w-4 h-4" />
-            {guestRequested ? "Requested" : "Join Guest"}
+            {guestRequested ? "Requested" : requestRejected ? "Request Again" : "Request"}
           </button>
         )}
 
@@ -1082,7 +1526,7 @@ export function LiveBroadcastScreen({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => onOpenGift(host, pkActive ? "pink" : undefined)}
+            onClick={() => onOpenGift(host, isPkActive ? "pink" : undefined)}
             aria-label="Open gift box"
             className="relative w-10 h-10 rounded-full bg-white/12 border border-white/25 flex items-center justify-center cursor-pointer"
           >
@@ -1128,14 +1572,16 @@ export function LiveBroadcastScreen({
                     {camOff ? "Turn Camera On" : "Turn Camera Off"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={togglePkBattle}
-                  className="w-full px-3 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-white/12 flex items-center gap-2 cursor-pointer"
-                >
-                  <Swords className="w-3.5 h-3.5 text-amber-300" />
-                  {pkActive ? "Exit PK Battle" : "Start PK Battle"}
-                </button>
+                {isPkAllowed && (
+                  <button
+                    type="button"
+                    onClick={togglePkBattle}
+                    className="w-full px-3 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-white/12 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Swords className="w-3.5 h-3.5 text-amber-300" />
+                    {isPkActive ? "Exit PK Battle" : "Start PK Battle"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1253,21 +1699,25 @@ export function LiveBroadcastScreen({
                         {req.preferredSeat ? ` · Seat #${req.preferredSeat}` : ""}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeclineGuest(req)}
-                      className="px-2.5 h-8 rounded-full bg-white/12 text-[10px] font-bold text-white/85 cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAcceptGuest(req)}
-                      className="nexo-pink-btn px-3 h-8 rounded-full text-[10px] font-extrabold text-white inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Check className="w-3 h-3" />
-                      Accept
-                    </button>
+                    {isOwnerGoLive && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDeclineGuest(req)}
+                          className="px-2.5 h-8 rounded-full bg-white/12 text-[10px] font-bold text-white/85 cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptGuest(req)}
+                          className="nexo-pink-btn px-3 h-8 rounded-full text-[10px] font-extrabold text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" />
+                          Accept
+                        </button>
+                      </>
+                    )}
                   </div>
                 ))
               )}
@@ -1333,6 +1783,14 @@ export function LiveBroadcastScreen({
           </div>
         </div>
       )}
+
+      {/* End Live / Guest Confirmation Modal */}
+      <EndLiveModal
+        open={showEndConfirm}
+        roomKind={mode === "go-live" ? "live" : "guest"}
+        onCancel={() => setShowEndConfirm(false)}
+        onConfirm={() => void handleConfirmEnd()}
+      />
     </div>
   );
 }

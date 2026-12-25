@@ -302,13 +302,18 @@ export async function syncAuthenticatedUserDoc(
     }
 
     const existing = snap.data() as Record<string, unknown>;
+    const existingPhoto =
+      (typeof existing.photo === "string" && existing.photo.trim()) ||
+      (typeof existing.avatarUrl === "string" && existing.avatarUrl.trim()) ||
+      "";
+    const resolvedPhoto = existingPhoto || photo;
     const mergedUpdates = {
       uid: fbUser.uid,
       userId: fbUser.uid,
       name: (displayName || String(existing.name || "NEXO User")).slice(0, 120),
       email: (email || String(existing.email || "")).slice(0, 160),
-      photo: photo || String(existing.photo || existing.avatarUrl || ""),
-      avatarUrl: photo || String(existing.avatarUrl || existing.photo || ""),
+      photo: resolvedPhoto,
+      avatarUrl: resolvedPhoto,
       deviceId,
       coins: typeof existing.coins === "number" && existing.coins >= 0 ? existing.coins : 0,
       beans: typeof existing.beans === "number" && existing.beans >= 0 ? existing.beans : 0,
@@ -572,8 +577,25 @@ export function subscribeGifts(
 export const subscribeCoinPackages = (cb: (items: CoinPackage[]) => void) =>
   subscribeCollection<CoinPackage>(FIRESTORE_COLLECTIONS.coinPackages, cb, 20);
 
-export const subscribeBanners = (cb: (items: BannerItem[]) => void) =>
-  subscribeCollection<BannerItem>(FIRESTORE_COLLECTIONS.banners, cb, 10);
+export function subscribeBanners(cb: (items: BannerItem[]) => void): Unsubscribe {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  const q = query(
+    collection(fb.db, FIRESTORE_COLLECTIONS.banners),
+    where("active", "==", true),
+    limit(10)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) return;
+      cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BannerItem, "id">) })));
+    },
+    (error) => {
+      console.warn(`Snapshot listener warning on ${FIRESTORE_COLLECTIONS.banners}:`, error.message);
+    }
+  );
+}
 
 export function subscribeTransactions(
   cb: (items: WalletTransaction[]) => void
@@ -936,19 +958,56 @@ export async function updateReportStatusInFirestore(
 // ----------------------------------------------------------------------------
 // FIREBASE STORAGE HELPERS (avatars/, covers/, gifts/)
 // ----------------------------------------------------------------------------
+async function fileToResizedDataUrl(file: File, maxSize = 512): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file"));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || "");
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(rawUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", 0.82));
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function uploadUserAvatar(uid: string, file: File): Promise<string> {
   const fb = ensureFirebase();
+  const dataUrlPromise = fileToResizedDataUrl(file, 512);
   if (!fb || !fb.auth.currentUser) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+    return dataUrlPromise;
   }
-  const storageRef = ref(fb.storage, `avatars/${fb.auth.currentUser.uid}/${Date.now()}_${file.name}`);
-  await uploadBytes(storageRef, file);
-  return getDownloadURL(storageRef);
+  try {
+    const storageRef = ref(
+      fb.storage,
+      `avatars/${fb.auth.currentUser.uid || uid}/${Date.now()}_${file.name}`
+    );
+    await uploadBytes(storageRef, file);
+    return await getDownloadURL(storageRef);
+  } catch (err) {
+    console.warn("Storage upload unavailable, using compressed local DP:", err);
+    return dataUrlPromise;
+  }
 }
 
 export async function uploadStreamCover(hostId: string, file: File): Promise<string> {
@@ -966,7 +1025,17 @@ export async function uploadStreamCover(hostId: string, file: File): Promise<str
   return getDownloadURL(storageRef);
 }
 
+const ALLOWED_GIFT_VIDEO_TYPES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+const MAX_GIFT_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_GIFT_VIDEO_BYTES = 25 * 1024 * 1024;
+
 export async function uploadGiftImage(giftId: string, file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Only image files are allowed for gift thumbnails.");
+  }
+  if (file.size <= 0 || file.size > MAX_GIFT_IMAGE_BYTES) {
+    throw new Error("Gift image must be under 4 MB.");
+  }
   const fb = ensureFirebase();
   if (!fb || !fb.auth.currentUser) {
     return new Promise((resolve, reject) => {
@@ -977,17 +1046,23 @@ export async function uploadGiftImage(giftId: string, file: File): Promise<strin
     });
   }
   const storageRef = ref(fb.storage, `gifts/${giftId}/${Date.now()}_${file.name}`);
-  await uploadBytes(storageRef, file);
+  await uploadBytes(storageRef, file, { contentType: file.type });
   return getDownloadURL(storageRef);
 }
 
 export async function uploadGiftVideo(giftId: string, file: File): Promise<string> {
+  if (!ALLOWED_GIFT_VIDEO_TYPES.has(file.type)) {
+    throw new Error("Gift video must be MP4, WebM, or MOV format.");
+  }
+  if (file.size <= 0 || file.size > MAX_GIFT_VIDEO_BYTES) {
+    throw new Error("Gift video must be under 25 MB.");
+  }
   const fb = ensureFirebase();
   if (!fb || !fb.auth.currentUser) {
     return URL.createObjectURL(file);
   }
   const storageRef = ref(fb.storage, `gifts/videos/${giftId}/${Date.now()}_${file.name}`);
-  await uploadBytes(storageRef, file);
+  await uploadBytes(storageRef, file, { contentType: file.type });
   return getDownloadURL(storageRef);
 }
 

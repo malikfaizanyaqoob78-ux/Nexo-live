@@ -146,6 +146,38 @@ export function GrandEntryOverlay({
   );
 }
 
+function playGiftChime(isHighValue: boolean) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const notes = isHighValue ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 880];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isHighValue ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.08);
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + idx * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + idx * 0.08 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.08 + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.08);
+      osc.stop(ctx.currentTime + idx * 0.08 + 0.45);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 1000);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
 export function FullScreenGiftOverlay({
   burst,
   onFinish,
@@ -163,14 +195,19 @@ export function FullScreenGiftOverlay({
   useEffect(() => {
     setVideoFailed(false);
     const v = videoRef.current;
-    if (!videoUrl || !v) return;
+    if (!videoUrl || !v) {
+      playGiftChime(isHighValue);
+      return;
+    }
     v.muted = false;
+    v.volume = 1;
     v.play().catch(() => {
-      // Browser blocked unmuted autoplay — retry muted so video always plays full screen
+      // Browser blocked unmuted autoplay — retry muted and chime so feedback always plays
       v.muted = true;
+      playGiftChime(isHighValue);
       void v.play().catch(() => setVideoFailed(true));
     });
-  }, [burst.id, videoUrl]);
+  }, [burst.id, videoUrl, isHighValue]);
 
   if (videoUrl && !videoFailed) {
     return (
