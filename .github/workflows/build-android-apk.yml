@@ -40,6 +40,14 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Verify Debug APK signature and manifest badging
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | head -n 20
+          ls -lh "$APK"
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -57,9 +65,10 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore.jks
+            test -s android/app/release.keystore.jks
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Release keystore secrets not set yet — skipping signed release APK/AAB."
+            echo "Release keystore secrets not set — skipping signed release APK/AAB."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -72,6 +81,16 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease bundleRelease --no-daemon
+
+      - name: Verify Signed Release APK (fails if unsigned or invalid)
+        if: steps.keystore.outputs.ready == 'true'
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK" || { echo "ERROR: Signed app-release.apk was not generated (check keystore secrets)."; exit 1; }
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | head -n 20
+          ls -lh "$APK" android/app/build/outputs/bundle/release/app-release.aab
 
       - name: Upload Signed Release APK artifact
         if: steps.keystore.outputs.ready == 'true'
