@@ -63,6 +63,15 @@ async function startServer() {
     next();
   });
 
+  // Public health check endpoint for Railway
+  app.get("/health", (_req, res) => {
+    res.json({
+      ok: true,
+      service: "nexo-live-server",
+      livekitConfigured: Boolean(LIVEKIT_API_KEY.trim() && LIVEKIT_API_SECRET.trim()),
+    });
+  });
+
   // Public status endpoint (NEVER exposes API key or secret)
   app.get("/api/livekit-status", (_req, res) => {
     res.json({
@@ -152,7 +161,12 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, "dist");
+    const distCandidates = [
+      path.resolve(process.cwd(), "dist"),
+      path.resolve(__dirname, "dist"),
+      path.resolve(__dirname, "..", "dist"),
+    ];
+    const distDir = distCandidates.find((p) => fs.existsSync(p)) || distCandidates[0];
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get("*", (_req, res) => {
