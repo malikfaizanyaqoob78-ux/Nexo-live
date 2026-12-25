@@ -11,6 +11,7 @@ import {
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithPopup,
   signOut as firebaseSignOut,
   deleteUser,
@@ -208,9 +209,21 @@ export function formatAuthError(err: unknown): string {
     return "Google sign-in is disabled. Enable it in Firebase Console → Authentication → Sign-in method → Google.";
   }
   if (code === "auth/network-request-failed") {
-    return "Network error during Google sign-in. Check your connection and try again.";
+    return "Network error during sign-in. Check your connection and try again.";
   }
-  return e?.message || "Google sign-in failed. Please try again.";
+  if (code === "auth/invalid-email") {
+    return "Please enter a valid email address.";
+  }
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
+    return "Incorrect email or password.";
+  }
+  if (code === "auth/user-not-found") {
+    return "No account found with that email.";
+  }
+  if (code === "auth/email-already-in-use") {
+    return "An account with this email already exists.";
+  }
+  return e?.message || "Authentication failed. Please try again.";
 }
 
 function stableNexoId(uid: string): string {
@@ -408,6 +421,18 @@ export async function registerWithEmail(email: string, password: string, name: s
     email: res.user.email || email,
     name,
   };
+}
+
+export async function resetPassword(email: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) {
+    throw new Error("Firebase is not configured. Check src/config.ts.");
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("Enter a valid email address first.");
+  }
+  await sendPasswordResetEmail(fb.auth, cleanEmail);
 }
 
 export async function signOutUser() {

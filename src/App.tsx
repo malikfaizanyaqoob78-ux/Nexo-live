@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { App as CapApp } from "@capacitor/app";
 import {
   COIN_PACKAGES,
   INITIAL_AGENCIES,
@@ -195,6 +197,76 @@ export default function App() {
   );
   const [authReady, setAuthReady] = useState(false);
   const [authUid, setAuthUid] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const navStateRef = useRef({
+    screen: "home" as AppScreen,
+    giftOpen: false,
+    sheetOpen: false,
+  });
+
+  useEffect(() => {
+    navStateRef.current = {
+      screen,
+      giftOpen: Boolean(giftTarget),
+      sheetOpen: broadcastSheetOpen,
+    };
+  }, [screen, giftTarget, broadcastSheetOpen]);
+
+  // Real online/offline detection (browser + native Android ConnectivityManager)
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    const handleNativeNet = (e: Event) => {
+      const detail = (e as CustomEvent<{ online?: boolean }>).detail;
+      if (typeof detail?.online === "boolean") setIsOnline(detail.online);
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("nexo:network", handleNativeNet);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("nexo:network", handleNativeNet);
+    };
+  }, []);
+
+  // Native Android back button navigation (closes overlays & sub-screens before exiting)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removeListener: (() => void) | undefined;
+    void CapApp.addListener("backButton", () => {
+      const st = navStateRef.current;
+      if (st.giftOpen) {
+        setGiftTarget(null);
+        setGiftPkSide(undefined);
+        return;
+      }
+      if (st.sheetOpen) {
+        setBroadcastSheetOpen(false);
+        return;
+      }
+      if (st.screen === "chat") {
+        setScreen("messages");
+        return;
+      }
+      if (st.screen === "admin") {
+        setScreen("profile");
+        return;
+      }
+      if (st.screen !== "home") {
+        setScreen("home");
+        return;
+      }
+      void CapApp.exitApp();
+    }).then((handle) => {
+      removeListener = () => {
+        void handle.remove();
+      };
+    });
+    return () => removeListener?.();
+  }, []);
 
   // Purge any old v1 fake demo caches
   useEffect(() => {
@@ -1327,6 +1399,13 @@ export default function App() {
             >
               ×
             </button>
+          </div>
+        )}
+
+        {/* Offline Connectivity Banner (shown only when internet is disconnected) */}
+        {!isOnline && (
+          <div className="absolute top-3 inset-x-3 z-[65] rounded-2xl bg-rose-950/95 backdrop-blur-md border border-rose-400/60 px-3 py-2 shadow-xl text-center text-[11px] font-semibold text-rose-100">
+            No internet connection. Reconnecting when network returns...
           </div>
         )}
 

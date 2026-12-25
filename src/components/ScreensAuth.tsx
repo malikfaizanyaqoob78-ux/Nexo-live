@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronLeft, Check, Mail, Sparkles, ShieldCheck, AlertCircle, Loader2 } from "lucide-react";
-import { formatAuthError, loginWithGoogle, registerWithEmail } from "../services/firebaseService";
+import { formatAuthError, loginWithGoogle, registerWithEmail, resetPassword } from "../services/firebaseService";
 import type { UserProfile } from "../types/app";
 
 interface GoogleLoginScreenProps {
@@ -177,7 +177,16 @@ export function SignupScreen({ user, onComplete, onBack, onToast }: SignupScreen
       }
       onToast("Profile saved!");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not complete signup");
+      onToast(formatAuthError(err));
+    }
+  };
+
+  const handleResetPassword = async () => {
+    try {
+      await resetPassword(email);
+      onToast("Password reset email sent!");
+    } catch (err) {
+      onToast(formatAuthError(err));
     }
   };
 
@@ -253,6 +262,13 @@ export function SignupScreen({ user, onComplete, onBack, onToast }: SignupScreen
           >
             <Mail className="w-3.5 h-3.5" />
             Continue with Google
+          </button>
+          <button
+            type="button"
+            onClick={handleResetPassword}
+            className="w-full text-center text-[11px] font-semibold text-pink-200 underline underline-offset-2 cursor-pointer pt-0.5"
+          >
+            Forgot password? Send reset email
           </button>
         </div>
       )}
